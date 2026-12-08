@@ -195,3 +195,49 @@ test('a forced password change does not ask for the temporary password again', a
     await app.close();
   }
 });
+
+test('production refuses to start without a JWT secret', async () => {
+  const previous = process.env.NODE_ENV;
+  const previousSecret = process.env.JWT_SECRET;
+  process.env.NODE_ENV = 'production';
+  delete process.env.JWT_SECRET;
+  try {
+    await assert.rejects(() => buildApp({ databaseUrl: 'pglite:memory://' }), /JWT_SECRET/);
+  } finally {
+    process.env.NODE_ENV = previous;
+    if (previousSecret !== undefined) process.env.JWT_SECRET = previousSecret;
+  }
+});
+
+test('an account on a temporary password can only change it, not use the API', async () => {
+  const app = await fresh();
+  try {
+    const ownerCookie = await signUp(app, 'owner-forced@test.local');
+    const invite = await app.inject({
+      method: 'POST', url: '/api/users/invite', headers: { cookie: ownerCookie },
+      payload: { name: 'كريم', email: 'forced@test.local', role: 'engineer' },
+    });
+    const temporaryPassword = JSON.parse(invite.body).temporaryPassword;
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'forced@test.local', password: temporaryPassword } });
+    const forcedCookie = cookieOf(login);
+
+    const project = await app.inject({ method: 'GET', url: '/api/projects', headers: { cookie: forcedCookie } });
+    assert.equal(project.statusCode, 403, project.body);
+    assert.equal(JSON.parse(project.body).error, 'password_change_required');
+
+    const me = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie: forcedCookie } });
+    assert.equal(me.statusCode, 200, me.body);
+    assert.equal(JSON.parse(me.body).user.mustChangePassword, true);
+
+    const changed = await app.inject({
+      method: 'POST', url: '/api/auth/change-password', headers: { cookie: forcedCookie },
+      payload: { currentPassword: '', newPassword: 'brand-new-pass' },
+    });
+    assert.equal(changed.statusCode, 200, changed.body);
+
+    const after = await app.inject({ method: 'GET', url: '/api/projects', headers: { cookie: cookieOf(changed) } });
+    assert.equal(after.statusCode, 200, after.body);
+  } finally {
+    await app.close();
+  }
+});

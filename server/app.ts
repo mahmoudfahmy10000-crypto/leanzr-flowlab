@@ -20,6 +20,7 @@ export interface AppOptions {
   databaseUrl?: string;
   jwtSecret?: string;
   cookieSecure?: boolean;
+  trustProxy?: boolean;
   stripeWebhookSecret?: string;
   siteDir?: string;
   logger?: boolean;
@@ -34,7 +35,15 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   const jwtSecret = options.jwtSecret;
   const secure = options.cookieSecure ?? process.env.NODE_ENV === 'production';
 
-  const app = Fastify({ logger: options.logger ?? false });
+  // A default secret would let anyone mint an owner session for any factory, so production
+  // refuses to start without one instead of quietly falling back.
+  if (process.env.NODE_ENV === 'production' && !jwtSecret && !process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET is required in production');
+  }
+
+  // Behind Nginx, Cloudflare or a PaaS router every factory arrives from the proxy's address,
+  // so the rate limit has to see the forwarded one.
+  const app = Fastify({ logger: options.logger ?? false, trustProxy: options.trustProxy ?? process.env.TRUST_PROXY === '1' });
 
   // A payload that fails the shape checks is a 400 with a code the client already understands;
   // anything else keeps its own status instead of being flattened into a generic failure.
@@ -59,9 +68,20 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   await app.register(cookie);
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
 
-  const requireSession = async (request: Parameters<typeof sessionOf>[0], reply: Parameters<typeof setSessionCookie>[0]) => {
+  const requireSession = async (
+    request: Parameters<typeof sessionOf>[0],
+    reply: Parameters<typeof setSessionCookie>[0],
+    options: { allowPendingChange?: boolean } = {},
+  ) => {
     const session = await sessionOf(request, jwtSecret);
     if (!session) { reply.code(401).send({ error: 'not_authenticated' }); return null; }
+    // An account still on its temporary password can see itself and change that password, and
+    // nothing else. The screen enforces this; the server has to as well, because the screen is
+    // only a client.
+    if (session.mustChangePassword && !options.allowPendingChange) {
+      reply.code(403).send({ error: 'password_change_required' });
+      return null;
+    }
     return session;
   };
   const requireWriter = async (request: Parameters<typeof sessionOf>[0], reply: Parameters<typeof setSessionCookie>[0]) => {
@@ -105,7 +125,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   app.post('/api/auth/logout', async (_request, reply) => { clearSessionCookie(reply); return { ok: true }; });
 
   app.get('/api/me', async (request, reply) => {
-    const session = await requireSession(request, reply);
+    const session = await requireSession(request, reply, { allowPendingChange: true });
     if (!session) return;
     try {
       return await accountsApi.profile(session);
@@ -116,7 +136,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   });
 
   app.post('/api/auth/change-password', async (request, reply) => {
-    const session = await requireSession(request, reply);
+    const session = await requireSession(request, reply, { allowPendingChange: true });
     if (!session) return;
     const body = request.body as { currentPassword?: string; newPassword?: string };
     const result = await accountsApi.changePassword(session, body.currentPassword ?? '', body.newPassword ?? '');

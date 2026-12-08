@@ -70,10 +70,20 @@ test('the whole tenant story holds together', async () => {
     assert.equal(viewerLogin.statusCode, 200, viewerLogin.body);
     assert.equal(JSON.parse(viewerLogin.body).mustChangePassword, true);
     const viewerCookie = cookieOf(viewerLogin);
-    const viewerRead = await app.inject({ method: 'GET', url: `/api/projects/${project.id}`, headers: { cookie: viewerCookie } });
+    // 5a. a temporary password opens nothing but the password screen
+    const beforeChange = await app.inject({ method: 'GET', url: `/api/projects/${project.id}`, headers: { cookie: viewerCookie } });
+    assert.equal(beforeChange.statusCode, 403, beforeChange.body);
+    assert.equal(JSON.parse(beforeChange.body).error, 'password_change_required');
+    const viewerChanged = await app.inject({
+      method: 'POST', url: '/api/auth/change-password', headers: { cookie: viewerCookie },
+      payload: { currentPassword: '', newPassword: 'viewer-pass-77' },
+    });
+    assert.equal(viewerChanged.statusCode, 200, viewerChanged.body);
+    const viewerAfterCookie = cookieOf(viewerChanged);
+    const viewerRead = await app.inject({ method: 'GET', url: `/api/projects/${project.id}`, headers: { cookie: viewerAfterCookie } });
     assert.equal(viewerRead.statusCode, 200);
     const viewerWrite = await app.inject({
-      method: 'PUT', url: `/api/projects/${project.id}`, headers: { cookie: viewerCookie },
+      method: 'PUT', url: `/api/projects/${project.id}`, headers: { cookie: viewerAfterCookie },
       payload: { revision: 2, data: { tasks: [] } },
     });
     assert.equal(viewerWrite.statusCode, 403, viewerWrite.body);
@@ -89,18 +99,18 @@ test('the whole tenant story holds together', async () => {
       method: 'POST', url: '/api/auth/login', payload: { email: 'engineer@nour.test', password: engineerPassword },
     });
     const engineerCookie = cookieOf(engineerLogin);
+    const engineerChanged = await app.inject({
+      method: 'POST', url: '/api/auth/change-password', headers: { cookie: engineerCookie },
+      payload: { currentPassword: '', newPassword: 'brand-new-pass-9' },
+    });
+    assert.equal(engineerChanged.statusCode, 200, engineerChanged.body);
     const engineerWrite = await app.inject({
-      method: 'PUT', url: `/api/projects/${project.id}`, headers: { cookie: engineerCookie },
+      method: 'PUT', url: `/api/projects/${project.id}`, headers: { cookie: cookieOf(engineerChanged) },
       payload: { revision: 2, data: { tasks: [{ id: 't2' }] } },
     });
     assert.equal(engineerWrite.statusCode, 200, engineerWrite.body);
     assert.equal(JSON.parse(engineerWrite.body).project.revision, 3);
-    const changed = await app.inject({
-      method: 'POST', url: '/api/auth/change-password', headers: { cookie: engineerCookie },
-      payload: { currentPassword: engineerPassword, newPassword: 'brand-new-pass-9' },
-    });
-    assert.equal(changed.statusCode, 200, changed.body);
-    const me = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie: cookieOf(changed) } });
+    const me = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie: cookieOf(engineerChanged) } });
     assert.equal(JSON.parse(me.body).user.role, 'engineer');
 
     // 7. a second organisation sees nothing of the first
