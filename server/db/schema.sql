@@ -64,3 +64,23 @@ ALTER TABLE time_studies ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFA
 CREATE INDEX IF NOT EXISTS projects_org_idx ON projects (org_id);
 CREATE INDEX IF NOT EXISTS studies_org_idx ON time_studies (org_id);
 CREATE INDEX IF NOT EXISTS revisions_org_idx ON project_revisions (org_id);
+
+-- Constraints and indexes the application relies on: a bad row is refused by the database,
+-- not only by the route that happened to be called. Written to be safe to run on every boot.
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('owner', 'engineer', 'viewer'));
+ALTER TABLE organizations DROP CONSTRAINT IF EXISTS organizations_plan_check;
+ALTER TABLE organizations ADD CONSTRAINT organizations_plan_check CHECK (plan IN ('trial', 'starter', 'pro', 'past_due', 'canceled'));
+ALTER TABLE organizations DROP CONSTRAINT IF EXISTS organizations_status_check;
+ALTER TABLE organizations ADD CONSTRAINT organizations_status_check CHECK (subscription_status IN ('trialing', 'active', 'past_due', 'canceled'));
+ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_revision_check;
+ALTER TABLE projects ADD CONSTRAINT projects_revision_check CHECK (revision >= 1);
+ALTER TABLE time_studies DROP CONSTRAINT IF EXISTS studies_revision_check;
+ALTER TABLE time_studies ADD CONSTRAINT studies_revision_check CHECK (revision >= 1);
+
+-- One account per email address across the whole service, case-insensitively.
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users (lower(email));
+CREATE INDEX IF NOT EXISTS users_org_idx ON users (org_id, created_at);
+CREATE INDEX IF NOT EXISTS projects_org_updated_idx ON projects (org_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS studies_project_idx ON time_studies (org_id, project_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS revisions_project_idx ON project_revisions (org_id, project_id, revision DESC);

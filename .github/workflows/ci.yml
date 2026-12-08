@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '22'
       # Baseline has no lockfile and declares conflicting Vite/esbuild peer ranges.
       # Keep dependency maintenance separate; do not rewrite its manifest resolution here.
       - run: npm install --legacy-peer-deps --package-lock=false --no-audit --no-fund

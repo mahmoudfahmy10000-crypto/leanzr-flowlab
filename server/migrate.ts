@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { createDb, migrate } from './db/index.ts';
 
 const db = await createDb();

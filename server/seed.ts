@@ -2,6 +2,7 @@
  * A first organisation so the app is not empty on first run.
  * Prints the one-time password; change it on first sign in.
  */
+import 'dotenv/config';
 import { createDb, migrate, newId } from './db/index.ts';
 import { hashPassword } from './auth.ts';
 

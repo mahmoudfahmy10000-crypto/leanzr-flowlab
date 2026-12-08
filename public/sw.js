@@ -1,7 +1,9 @@
-/* Offline app shell: the line works on the phone with no connection.
-   The API is never cached: a cached /api response would show a line engineer
-   stale data after a save, and would answer a JSON request with the shell. */
-const CACHE = 'leanzr-shell-v2';
+/* Offline app shell.
+   Navigations go to the network first and fall back to the cached shell, so a deploy shows up on
+   the next visit instead of being pinned for as long as the old cache lives. Hashed build assets
+   are cached for good. The API is never cached: a cached answer would show a line engineer stale
+   data after a save, and would answer a JSON request with the HTML shell. */
+const CACHE = 'leanzr-shell-v3';
 const SHELL = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -22,13 +24,31 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
-  event.respondWith(
-    caches.match(request).then((hit) => hit || fetch(request).then((response) => {
-      if (response.ok) {
-        const copy = response.clone();
-        caches.open(CACHE).then((cache) => cache.put(request, copy));
-      }
-      return response;
-    }).catch(() => caches.match('./index.html'))),
-  );
+
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put('./index.html', copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match('./index.html').then((hit) => hit ?? caches.match('./'))),
+    );
+    return;
+  }
+
+  if (url.pathname.includes('/assets/')) {
+    event.respondWith(
+      caches.match(request).then((hit) => hit ?? fetch(request).then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })),
+    );
+  }
 });

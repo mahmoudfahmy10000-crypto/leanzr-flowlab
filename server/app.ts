@@ -8,6 +8,8 @@ import fastifyStatic from '@fastify/static';
 import rateLimit from '@fastify/rate-limit';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createDb, migrate, newId, tenantQuery, type Db } from './db/index.ts';
+import { PayloadError, crossOriginWrite, projectData, studyElements } from './http.ts';
+import { AccountError, accounts } from './accounts.ts';
 import {
   COOKIE, canAdminister, canWrite, clearSessionCookie, hashPassword, issueToken, planLimits,
   sessionOf, setSessionCookie, verifyPassword, type Role, type Session,
@@ -23,16 +25,37 @@ export interface AppOptions {
   logger?: boolean;
 }
 
-const emailOk = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
 export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
   const db = options.db ?? await createDb(options.databaseUrl);
   await migrate(db);
   const scoped = tenantQuery(db);
+  const accountsApi = accounts(db);
   const jwtSecret = options.jwtSecret;
   const secure = options.cookieSecure ?? process.env.NODE_ENV === 'production';
 
   const app = Fastify({ logger: options.logger ?? false });
+
+  // A payload that fails the shape checks is a 400 with a code the client already understands;
+  // anything else keeps its own status instead of being flattened into a generic failure.
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof PayloadError) return reply.code(400).send({ error: error.code });
+    if (error instanceof AccountError) return reply.code(error.status).send({ error: error.code });
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status && status >= 400 && status < 500) {
+      return reply.code(status).send({ error: (error as { code?: string }).code ?? (error as Error).message });
+    }
+    return reply.code(500).send({ error: 'server_error' });
+  });
+
+  // Writes from another origin are refused before any route sees them.
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') return;
+    if (crossOriginWrite(request.headers.origin, request.headers.host)) {
+      return reply.code(403).send({ error: 'cross_origin_write_blocked' });
+    }
+  });
+
   await app.register(cookie);
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
 
@@ -63,43 +86,20 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     config: { rateLimit: { max: 10, timeWindow: '10 minutes' } },
   }, async (request, reply) => {
     const body = request.body as { orgName?: string; name?: string; email?: string; password?: string; locale?: string };
-    const orgName = (body.orgName ?? '').trim();
-    const name = (body.name ?? '').trim();
-    const email = (body.email ?? '').trim().toLowerCase();
-    const password = body.password ?? '';
-    if (!orgName || !name) return reply.code(400).send({ error: 'name_required' });
-    if (!emailOk(email)) return reply.code(400).send({ error: 'email_invalid' });
-    if (password.length < 8) return reply.code(400).send({ error: 'password_too_short' });
-
-    const existing = await db.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
-    if (existing.rows.length) return reply.code(409).send({ error: 'email_taken' });
-
-    const orgId = newId('org');
-    const userId = newId('usr');
-    await db.query('INSERT INTO organizations (id, name, plan, subscription_status) VALUES ($1, $2, $3, $4)', [orgId, orgName, 'trial', 'trialing']);
-    await db.query(
-      'INSERT INTO users (id, org_id, name, email, password_hash, role, locale, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-      [userId, orgId, name, email, await hashPassword(password), 'owner', body.locale === 'en' ? 'en' : 'ar', false],
-    );
-    const session: Session = { userId, orgId, role: 'owner', email, mustChangePassword: false };
-    await signIn(session, reply);
-    return reply.code(201).send({ user: { id: userId, name, email, role: 'owner', locale: 'ar' }, org: { id: orgId, name: orgName, plan: 'trial' } });
+    const result = await accountsApi.register({
+      orgName: body.orgName ?? '', name: body.name ?? '', email: body.email ?? '', password: body.password ?? '', locale: body.locale,
+    });
+    await signIn(result.session, reply);
+    return reply.code(201).send({ user: result.user, org: result.org });
   });
 
   app.post('/api/auth/login', {
     config: { rateLimit: { max: 10, timeWindow: '5 minutes' } },
   }, async (request, reply) => {
     const body = request.body as { email?: string; password?: string };
-    const email = (body.email ?? '').trim().toLowerCase();
-    const row = (await db.query<{ id: string; org_id: string; name: string; password_hash: string; role: Role; locale: string; must_change_password: boolean }>(
-      'SELECT id, org_id, name, password_hash, role, locale, must_change_password FROM users WHERE email = $1', [email],
-    )).rows[0];
-    if (!row || !(await verifyPassword(body.password ?? '', row.password_hash))) {
-      return reply.code(401).send({ error: 'credentials_invalid' });
-    }
-    const session: Session = { userId: row.id, orgId: row.org_id, role: row.role, email, mustChangePassword: row.must_change_password };
-    await signIn(session, reply);
-    return { user: { id: row.id, name: row.name, role: row.role, locale: row.locale }, mustChangePassword: row.must_change_password };
+    const result = await accountsApi.signIn(body.email ?? '', body.password ?? '');
+    await signIn(result.session, reply);
+    return { user: result.user, mustChangePassword: result.mustChangePassword };
   });
 
   app.post('/api/auth/logout', async (_request, reply) => { clearSessionCookie(reply); return { ok: true }; });
@@ -107,29 +107,20 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   app.get('/api/me', async (request, reply) => {
     const session = await requireSession(request, reply);
     if (!session) return;
-    const row = (await db.query<{ id: string; name: string; email: string; role: Role; locale: string; must_change_password: boolean; org_id: string }>(
-      'SELECT id, name, email, role, locale, must_change_password, org_id FROM users WHERE id = $1 AND org_id = $2', [session.userId, session.orgId],
-    )).rows[0];
-    if (!row) { clearSessionCookie(reply); return reply.code(401).send({ error: 'not_authenticated' }); }
-    const org = (await db.query<{ id: string; name: string; plan: string; subscription_status: string; created_at: string }>(
-      'SELECT id, name, plan, subscription_status, created_at FROM organizations WHERE id = $1', [session.orgId],
-    )).rows[0];
-    return { user: { id: row.id, name: row.name, email: row.email, role: row.role, locale: row.locale, mustChangePassword: row.must_change_password }, org };
+    try {
+      return await accountsApi.profile(session);
+    } catch (problem) {
+      if (problem instanceof AccountError) { clearSessionCookie(reply); throw problem; }
+      throw problem;
+    }
   });
 
   app.post('/api/auth/change-password', async (request, reply) => {
     const session = await requireSession(request, reply);
     if (!session) return;
     const body = request.body as { currentPassword?: string; newPassword?: string };
-    if ((body.newPassword ?? '').length < 8) return reply.code(400).send({ error: 'password_too_short' });
-    const row = (await db.query<{ password_hash: string }>(
-      'SELECT password_hash FROM users WHERE id = $1 AND org_id = $2', [session.userId, session.orgId])).rows[0];
-    if (!row || !(await verifyPassword(body.currentPassword ?? '', row.password_hash))) {
-      return reply.code(401).send({ error: 'current_password_wrong' });
-    }
-    await db.query('UPDATE users SET password_hash = $1, must_change_password = false WHERE id = $2 AND org_id = $3',
-      [await hashPassword(body.newPassword as string), session.userId, session.orgId]);
-    await signIn({ ...session, mustChangePassword: false }, reply);
+    const result = await accountsApi.changePassword(session, body.currentPassword ?? '', body.newPassword ?? '');
+    await signIn(result.session, reply);
     return { ok: true };
   });
 
@@ -138,30 +129,15 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const session = await requireOwner(request, reply);
     if (!session) return;
     const body = request.body as { name?: string; email?: string; role?: Role };
-    const email = (body.email ?? '').trim().toLowerCase();
     const role = body.role === 'engineer' || body.role === 'viewer' ? body.role : null;
-    if (!emailOk(email) || !role || !(body.name ?? '').trim()) return reply.code(400).send({ error: 'invalid_invite' });
-    const org = (await db.query<{ plan: string }>('SELECT plan FROM organizations WHERE id = $1', [session.orgId])).rows[0];
-    const members = (await db.query<{ count: string }>('SELECT count(*)::text AS count FROM users WHERE org_id = $1', [session.orgId])).rows[0];
-    if (Number(members.count) >= planLimits(org?.plan ?? 'trial').members) {
-      return reply.code(402).send({ error: 'plan_member_limit', plan: org?.plan ?? 'trial' });
-    }
-    const taken = await db.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
-    if (taken.rows.length) return reply.code(409).send({ error: 'email_taken' });
-    const temporaryPassword = randomBytes(9).toString('base64url');
-    const userId = newId('usr');
-    await db.query(
-      'INSERT INTO users (id, org_id, name, email, password_hash, role, locale, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7,true)',
-      [userId, session.orgId, (body.name as string).trim(), email, await hashPassword(temporaryPassword), role, 'ar'],
-    );
-    return reply.code(201).send({ user: { id: userId, name: body.name, email, role }, temporaryPassword, mustChangePassword: true });
+    const result = await accountsApi.invite(session, { name: body.name ?? '', email: body.email ?? '', role });
+    return reply.code(201).send(result);
   });
 
   app.get('/api/users', async (request, reply) => {
     const session = await requireSession(request, reply);
     if (!session) return;
-    const rows = await db.query('SELECT id, name, email, role, locale, must_change_password, created_at FROM users WHERE org_id = $1 ORDER BY created_at', [session.orgId]);
-    return { users: rows.rows };
+    return { users: await accountsApi.members(session.orgId) };
   });
 
   // ---------------------------------------------------------------- projects
@@ -185,14 +161,15 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     if (Number(count.count) >= planLimits(org?.plan ?? 'trial').lines) {
       return reply.code(402).send({ error: 'plan_line_limit', plan: org?.plan ?? 'trial', limit: planLimits(org?.plan ?? 'trial').lines });
     }
+    const data = projectData(body.data);
     const id = newId('prj');
     const inserted = await scoped(session.orgId,
       `INSERT INTO projects (org_id, id, name, part_number, plant_location, data, revision, created_by, updated_by)
        VALUES ($1,$2,$3,$4,$5,$6,1,$7,$7) RETURNING ${projectRow}`,
-      [id, name, body.partNumber ?? null, body.plantLocation ?? null, JSON.stringify(body.data ?? {}), session.userId]);
+      [id, name, body.partNumber ?? null, body.plantLocation ?? null, JSON.stringify(data), session.userId]);
     await scoped(session.orgId,
       'INSERT INTO project_revisions (org_id, id, project_id, revision, data, note, created_by) VALUES ($1,$2,$3,1,$4,$5,$6)',
-      [newId('rev'), id, JSON.stringify(body.data ?? {}), 'created', session.userId]);
+      [newId('rev'), id, JSON.stringify(data), 'created', session.userId]);
     return reply.code(201).send({ project: inserted.rows[0] });
   });
 
@@ -211,10 +188,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const { id } = request.params as { id: string };
     const body = request.body as { data?: unknown; revision?: number; note?: string; name?: string };
     if (!Number.isInteger(body.revision)) return reply.code(400).send({ error: 'revision_required' });
+    const data = projectData(body.data);
     const updated = await scoped(session.orgId,
       `UPDATE projects SET data = $2, name = COALESCE($3, name), revision = revision + 1, updated_by = $4, updated_at = now()
        WHERE org_id = $1 AND id = $5 AND revision = $6 AND archived = false RETURNING ${projectRow}`,
-      [JSON.stringify(body.data ?? {}), body.name ?? null, session.userId, id, body.revision]);
+      [JSON.stringify(data), body.name ?? null, session.userId, id, body.revision]);
     if (!updated.rows.length) {
       const current = (await scoped(session.orgId, `SELECT ${projectRow} FROM projects WHERE org_id = $1 AND id = $2`, [id])).rows[0];
       if (!current) return reply.code(404).send({ error: 'not_found' });
@@ -264,7 +242,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const row = await scoped(session.orgId,
       `INSERT INTO time_studies (org_id, id, project_id, name, notes, status, elements)
        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, name, notes, status, elements, revision, updated_at`,
-      [studyId, id, (body.name ?? 'study').trim(), body.notes ?? null, body.status ?? 'draft', JSON.stringify(body.elements ?? [])]);
+      [studyId, id, (body.name ?? 'study').trim(), body.notes ?? null, body.status ?? 'draft', JSON.stringify(studyElements(body.elements))]);
     return reply.code(201).send({ study: row.rows[0] });
   });
 
@@ -288,7 +266,8 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
          elements = COALESCE($5, elements), revision = revision + 1, updated_at = now()
        WHERE org_id = $1 AND id = $6 AND ($7::int IS NULL OR revision = $7::int)
        RETURNING id, project_id, name, notes, status, elements, revision, updated_at`,
-      [body.name ?? null, body.notes ?? null, body.status ?? null, body.elements === undefined ? null : JSON.stringify(body.elements), id, base]);
+      [body.name ?? null, body.notes ?? null, body.status ?? null,
+        body.elements === undefined ? null : JSON.stringify(studyElements(body.elements)), id, base]);
     if (row.rows.length) return { study: row.rows[0] };
     // Nothing updated: either the study is gone or the client is behind. Say which, with the current row.
     const current = await scoped(session.orgId, 'SELECT id, project_id, name, notes, status, elements, revision, updated_at FROM time_studies WHERE org_id = $1 AND id = $2', [id]);

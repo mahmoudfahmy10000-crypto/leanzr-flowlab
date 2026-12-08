@@ -1,0 +1,168 @@
+/**
+ * The checks that sit in front of the database: where a write came from, what shape its payload
+ * has, and what a session means after signing out. Ported from the suite that covered the old
+ * Express server, against the Fastify app that replaced it.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildApp } from './app.ts';
+
+const cookieOf = (response: { headers: Record<string, unknown> }) => {
+  const raw = response.headers['set-cookie'];
+  const value = Array.isArray(raw) ? raw[0] : String(raw ?? '');
+  return value.split(';')[0];
+};
+
+const fresh = () => buildApp({ jwtSecret: 'http-secret', cookieSecure: false, databaseUrl: 'pglite:memory://' });
+
+const signUp = async (app: Awaited<ReturnType<typeof fresh>>, email: string) => {
+  const response = await app.inject({
+    method: 'POST', url: '/api/auth/register',
+    payload: { orgName: 'مصنع الاختبار', name: 'محمود', email, password: 'strong-pass-1' },
+  });
+  assert.equal(response.statusCode, 201, response.body);
+  return cookieOf(response);
+};
+
+test('a write from another origin is refused before any route sees it', async () => {
+  const app = await fresh();
+  try {
+    const cookie = await signUp(app, 'origin@test.local');
+    const crossSite = await app.inject({
+      method: 'POST', url: '/api/projects',
+      headers: { cookie, host: 'app.leanzr.test', origin: 'https://evil.test' },
+      payload: { name: 'خط مسروق' },
+    });
+    assert.equal(crossSite.statusCode, 403, crossSite.body);
+    assert.equal(JSON.parse(crossSite.body).error, 'cross_origin_write_blocked');
+
+    const sameSite = await app.inject({
+      method: 'POST', url: '/api/projects',
+      headers: { cookie, host: 'app.leanzr.test', origin: 'https://app.leanzr.test' },
+      payload: { name: 'خط سليم' },
+    });
+    assert.equal(sameSite.statusCode, 201, sameSite.body);
+
+    const noOrigin = await app.inject({
+      method: 'POST', url: '/api/projects', headers: { cookie }, payload: { name: 'خط من سكربت' },
+    });
+    assert.equal(noOrigin.statusCode, 201, noOrigin.body);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a payload that is not a project is refused instead of stored', async () => {
+  const app = await fresh();
+  try {
+    const cookie = await signUp(app, 'payload@test.local');
+    const notAnObject = await app.inject({
+      method: 'POST', url: '/api/projects', headers: { cookie }, payload: { name: 'خط', data: ['not', 'a', 'project'] },
+    });
+    assert.equal(notAnObject.statusCode, 400, notAnObject.body);
+    assert.equal(JSON.parse(notAnObject.body).error, 'project_data_invalid');
+
+    const tasksNotArray = await app.inject({
+      method: 'POST', url: '/api/projects', headers: { cookie }, payload: { name: 'خط', data: { tasks: 'five' } },
+    });
+    assert.equal(tasksNotArray.statusCode, 400, tasksNotArray.body);
+    assert.equal(JSON.parse(tasksNotArray.body).error, 'project_tasks_invalid');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a measured cycle that is not a number is refused', async () => {
+  const app = await fresh();
+  try {
+    const cookie = await signUp(app, 'cycles@test.local');
+    const project = await app.inject({ method: 'POST', url: '/api/projects', headers: { cookie }, payload: { name: 'خط' } });
+    const projectId = JSON.parse(project.body).project.id;
+    const study = await app.inject({ method: 'POST', url: `/api/projects/${projectId}/studies`, headers: { cookie }, payload: { name: 'دراسة' } });
+    const studyId = JSON.parse(study.body).study.id;
+    const bad = await app.inject({
+      method: 'PUT', url: `/api/studies/${studyId}`, headers: { cookie },
+      payload: { elements: [{ id: 'el-1', name: 'عنصر', cycles: [4.2, 'fast'] }] },
+    });
+    assert.equal(bad.statusCode, 400, bad.body);
+    assert.equal(JSON.parse(bad.body).error, 'study_cycles_invalid');
+
+    const negative = await app.inject({
+      method: 'PUT', url: `/api/studies/${studyId}`, headers: { cookie },
+      payload: { elements: [{ id: 'el-1', name: 'عنصر', cycles: [-1] }] },
+    });
+    assert.equal(negative.statusCode, 400, negative.body);
+
+    const good = await app.inject({
+      method: 'PUT', url: `/api/studies/${studyId}`, headers: { cookie },
+      payload: { elements: [{ id: 'el-1', name: 'عنصر', cycles: [4.2, 4.4] }] },
+    });
+    assert.equal(good.statusCode, 200, good.body);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the wrong password is refused and the right one signs in', async () => {
+  const app = await fresh();
+  try {
+    await signUp(app, 'login@test.local');
+    const wrong = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'login@test.local', password: 'not-the-password' } });
+    assert.equal(wrong.statusCode, 401, wrong.body);
+    const right = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'login@test.local', password: 'strong-pass-1' } });
+    assert.equal(right.statusCode, 200, right.body);
+    assert.match(cookieOf(right), /^leanzr_session=/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('signing out ends the session', async () => {
+  const app = await fresh();
+  try {
+    const cookie = await signUp(app, 'logout@test.local');
+    const before = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie } });
+    assert.equal(before.statusCode, 200, before.body);
+    const out = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { cookie } });
+    assert.equal(out.statusCode, 200, out.body);
+    const cleared = cookieOf(out);
+    const after = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie: cleared || cookie } });
+    assert.equal(after.statusCode, 401, after.body);
+  } finally {
+    await app.close();
+  }
+});
+
+test('every save lands in the revision history', async () => {
+  const app = await fresh();
+  try {
+    const cookie = await signUp(app, 'history@test.local');
+    const created = await app.inject({ method: 'POST', url: '/api/projects', headers: { cookie }, payload: { name: 'خط', data: { tasks: [] } } });
+    const projectId = JSON.parse(created.body).project.id;
+    for (const revision of [1, 2]) {
+      const saved = await app.inject({
+        method: 'PUT', url: `/api/projects/${projectId}`, headers: { cookie },
+        payload: { data: { tasks: [], note: revision }, revision },
+      });
+      assert.equal(saved.statusCode, 200, saved.body);
+    }
+    const history = await app.inject({ method: 'GET', url: `/api/projects/${projectId}/revisions`, headers: { cookie } });
+    assert.equal(history.statusCode, 200, history.body);
+    const revisions = JSON.parse(history.body).revisions.map((entry: { revision: number }) => entry.revision);
+    assert.deepEqual(revisions, [3, 2, 1], 'create plus two saves, newest first');
+  } finally {
+    await app.close();
+  }
+});
+
+test('the health endpoint says which database is behind it', async () => {
+  const app = await fresh();
+  try {
+    const health = await app.inject({ method: 'GET', url: '/api/health' });
+    assert.equal(health.statusCode, 200);
+    assert.equal(JSON.parse(health.body).ok, true);
+    assert.ok(['pglite', 'postgres'].includes(JSON.parse(health.body).database));
+  } finally {
+    await app.close();
+  }
+});
