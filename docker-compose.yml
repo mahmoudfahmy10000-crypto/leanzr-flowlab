@@ -22,14 +22,17 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://leanzr:leanzr@db:5432/leanzr
-      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+      # Required, with no default: a shared fallback secret would let anyone mint a session.
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (openssl rand -base64 48)}
       PORT: 8787
       SITE_DIR: /app/dist-site
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     ports:
       - "8787:8787"
-    command: sh -c "npx tsx server/migrate.ts && npx tsx server/seed.ts && npx tsx server/index.ts"
+    # Schema on start, never the demo seed: seeding on every boot would recreate a demo factory
+    # with a known password each time the container restarts.
+    command: sh -c "node_modules/.bin/tsx server/migrate.ts && node_modules/.bin/tsx server/index.ts"
 
 volumes:
   leanzr-db:

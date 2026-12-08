@@ -75,12 +75,17 @@ export function useProject(projectId: string) {
 
   useEffect(() => { void load(); }, [load]);
 
-  const save = useCallback(async (candidate: FlowProject, note?: string): Promise<SaveOutcome> => {
+  /**
+   * `revision` overrides the revision this save is based on. It exists for one case: keeping my
+   * work after a conflict, where the base is the revision the server actually holds, not the one
+   * this tab loaded. Without it the retry re-sends the same stale number and conflicts forever.
+   */
+  const save = useCallback(async (candidate: FlowProject, note?: string, options: { revision?: number } = {}): Promise<SaveOutcome> => {
     const meta = state.meta;
     if (!meta) return { ok: false, conflict: false, error: 'no_project' };
     if (!online) return { ok: false, conflict: false, error: 'offline' };
     try {
-      const result = await api.saveProject(projectId, candidate, meta.revision, note);
+      const result = await api.saveProject(projectId, candidate, options.revision ?? meta.revision, note);
       const saved = withDefaults(result.data as FlowProject);
       const nextMeta: ProjectMeta = { ...meta, revision: result.project.revision, updatedAt: result.project.updatedAt };
       writeCache(projectId, saved, nextMeta);

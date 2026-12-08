@@ -21,3 +21,18 @@ test('the image builds the production site and serves it', () => {
   assert.doesNotMatch(dockerfile, /npm run demo/, 'the image never ships the demo bundle');
   assert.match(dockerfile, /SITE_DIR=\/app\/dist-site/, 'the API serves that bundle');
 });
+
+test('the container runs as a normal user and does not reach the network at start-up', () => {
+  const dockerfile = read('Dockerfile');
+  assert.match(dockerfile, /^USER node$/m, 'the server runs unprivileged');
+  assert.doesNotMatch(dockerfile, /CMD \["npx"/, 'npx would resolve a package at start-up');
+  assert.match(dockerfile, /CMD \["node_modules\/\.bin\/tsx"/);
+});
+
+test('compose refuses to start without a real session secret and never seeds on boot', () => {
+  const compose = read('docker-compose.yml');
+  assert.doesNotMatch(compose, /JWT_SECRET:-/, 'no default session secret');
+  assert.match(compose, /JWT_SECRET: \$\{JWT_SECRET:\?/, 'compose stops and says what is missing');
+  assert.doesNotMatch(compose, /server\/seed\.ts/, 'the demo seed is not part of a normal boot');
+  assert.match(compose, /server\/migrate\.ts/, 'the schema is applied on boot');
+});

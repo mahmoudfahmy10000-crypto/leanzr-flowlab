@@ -74,7 +74,7 @@ export function StudioPage({ projectId, onSignOut, onOpenStudy, onOpenReport }: 
       <StudioWorkspace
         project={state.project}
         revision={state.meta.revision}
-        access={state.meta.access ?? 'write'}
+        access={state.meta.access ?? 'read'}
         saving={saving}
         saveError={saveError}
         offline={!online}
@@ -99,7 +99,8 @@ export function StudioPage({ projectId, onSignOut, onOpenStudy, onOpenReport }: 
                 type="button"
                 className={buttonClass}
                 onClick={async () => {
-                  const outcome = await save(state.project!, t('Kept my changes over a concurrent save'));
+                  // Rebase onto the revision the server holds, then save my work as the next one.
+                  const outcome = await save(state.project!, t('Kept my changes over a concurrent save'), { revision: conflict.revision });
                   if (outcome.ok) setConflict(null);
                 }}
               >

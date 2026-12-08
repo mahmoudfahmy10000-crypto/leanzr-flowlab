@@ -92,6 +92,7 @@ export interface StudyComputed {
 interface ProjectRow {
   id: string; name: string; part_number: string | null; plant_location: string | null; data: unknown;
   revision: number; archived: boolean; created_by: string | null; updated_by: string | null; updated_at: string;
+  access?: 'read' | 'write';
 }
 
 /** The server speaks snake_case; the screens speak camelCase. One place converts. */
@@ -100,6 +101,8 @@ function toMeta(row: ProjectRow): ProjectMeta {
     id: row.id, name: row.name, partNumber: row.part_number ?? '', plantLocation: row.plant_location ?? '',
     revision: row.revision, archived: row.archived, createdAt: row.updated_at, updatedAt: row.updated_at,
     createdBy: row.created_by ?? '', updatedBy: row.updated_by ?? '',
+    // The server decides this. A missing answer must never turn a viewer into an editor.
+    access: row.access ?? 'read',
   };
 }
 
@@ -109,7 +112,15 @@ export const realApi = {
   me: () => request<{ user: SessionUser; org: OrgInfo | null }>('/api/me'),
   login: async (email: string, password: string) => {
     const result = await post<{ user: Omit<SessionUser, 'mustChangePassword'>; mustChangePassword: boolean }>('/api/auth/login', { email, password });
-    return { user: { ...result.user, mustChangePassword: result.mustChangePassword }, org: null };
+    const user = { ...result.user, mustChangePassword: result.mustChangePassword };
+    // The invite form only shows for a factory owner, and the login reply does not say who this
+    // is. Asking the session who it belongs to is one request and removes the reload.
+    let org: OrgInfo | null = null;
+    try {
+      const me = await request<{ user: SessionUser & { role?: OrgRole }; org: { id: string; name: string } | null }>('/api/me');
+      org = me.org ? { id: me.org.id, name: me.org.name, role: (me.user.role ?? 'viewer') as OrgRole } : null;
+    } catch { org = null; }
+    return { user, org };
   },
   register: (input: { email: string; name: string; password: string; orgName: string }) =>
     post<{ user: SessionUser; org: OrgInfo }>('/api/auth/register', input),
@@ -188,14 +199,10 @@ export const realApi = {
     throw new RequestError(501, 'not_implemented', 'not_implemented', { id, revision });
   },
   restoreRevision: async (id: string, revision: number) => {
-    const current = await realApi.project(id);
-    const list = await request<{ revisions: { revision: number }[] }>(`/api/projects/${id}/revisions`);
-    if (!list.revisions.some((entry) => entry.revision === revision)) {
-      throw new RequestError(404, 'not_found', 'not_found', null);
-    }
-    // Restoring is a normal save: the history keeps both versions and the revision moves forward.
-    const saved = await realApi.saveProject(id, current.data, current.project.revision, `restored from revision ${revision}`);
-    return { project: { revision: saved.project.revision }, data: saved.data };
+    // The server copies the old revision forward as a new one. Re-saving what is on screen would
+    // restore nothing and quietly keep the version the person asked to undo.
+    const result = await post<{ project: { revision: number }; data: unknown }>(`/api/projects/${id}/restore`, { revision });
+    return { project: { revision: result.project.revision }, data: result.data };
   },
   share: async () => { throw new RequestError(501, 'not_implemented', 'not_implemented', null); },
   unshare: async () => { throw new RequestError(501, 'not_implemented', 'not_implemented', null); },
@@ -239,14 +246,37 @@ export const realApi = {
     return {
       study: {
         id: result.study.id, projectId: result.study.project_id, name: result.study.name, notes: result.study.notes ?? '',
-        status: result.study.status, elements: result.study.elements ?? [], createdAt: result.study.updated_at, updatedAt: result.study.updated_at,
+        status: result.study.status, elements: result.study.elements ?? [], revision: result.study.revision,
+        createdAt: result.study.updated_at, updatedAt: result.study.updated_at,
       } as StudyPayload,
       computed: studyStandardTime(result.study.elements ?? []) as StudyComputed,
     };
   },
-  /** Applying a study to the line is step 3 work: it writes through the offline queue. */
-  applyStudy: async () => {
-    throw new RequestError(501, 'not_implemented', 'not_implemented', null);
+  /**
+   * Writes the measured standard times into the project as a new revision. The engine recomputes
+   * every derived figure from the task durations on load, so only the durations are written.
+   */
+  applyStudy: async (studyId: string, mappings: { elementId: string; taskId: string }[]) => {
+    const { study, computed } = await realApi.study(studyId);
+    const current = await realApi.project(study.projectId);
+    const times = new Map<string, number>();
+    for (const row of (computed.elements ?? []) as { id: string | null; perCycleStandardTime: number | null }[]) {
+      if (row.id && typeof row.perCycleStandardTime === 'number') times.set(row.id, row.perCycleStandardTime);
+    }
+    const data = JSON.parse(JSON.stringify(current.data ?? {})) as { tasks?: { id: string; duration: number }[] };
+    const applied: string[] = [];
+    for (const mapping of mappings) {
+      const seconds = times.get(mapping.elementId);
+      const task = (data.tasks ?? []).find((candidate) => candidate.id === mapping.taskId);
+      if (typeof seconds === 'number' && Number.isFinite(seconds) && task) {
+        task.duration = Math.round(seconds * 100) / 100;
+        applied.push(task.id);
+      }
+    }
+    // Nothing measured means nothing to write: say so instead of saving an identical revision.
+    if (!applied.length) throw new RequestError(422, 'nothing_to_apply', 'nothing_to_apply', null);
+    const saved = await realApi.saveProject(study.projectId, data, current.project.revision, `applied study ${study.name}`);
+    return { applied, project: { revision: saved.project.revision } };
   },
 };
 

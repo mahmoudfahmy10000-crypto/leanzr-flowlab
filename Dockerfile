@@ -16,5 +16,9 @@ COPY server ./server
 COPY shared ./shared
 COPY tsconfig.json ./
 ENV SITE_DIR=/app/dist-site
+# The image ships the site and the API; it does not need to write anywhere inside itself.
+# Running as the stock unprivileged user keeps a bug in the server from being root's bug.
+USER node
 EXPOSE 8787
-CMD ["npx", "tsx", "server/index.ts"]
+# The installed binary, not npx: npx would look for a package to download at start-up.
+CMD ["node_modules/.bin/tsx", "server/index.ts"]

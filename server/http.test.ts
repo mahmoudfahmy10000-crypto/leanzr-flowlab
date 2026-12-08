@@ -301,3 +301,63 @@ test('every response carries the security headers, and the app still loads its o
     await app.close();
   }
 });
+
+test('restoring an old revision moves it forward instead of rewriting history', async () => {
+  const app = await fresh();
+  try {
+    const cookie = await signUp(app, 'owner@restore.test');
+    const created = await app.inject({ method: 'POST', url: '/api/projects', headers: { cookie }, payload: { name: 'خط' } });
+    assert.equal(created.statusCode, 201, created.body);
+    const id = JSON.parse(created.body).project.id as string;
+
+    const first = await app.inject({ method: 'PUT', url: `/api/projects/${id}`, headers: { cookie }, payload: { revision: 1, data: { tasks: [{ id: 'a' }] } } });
+    assert.equal(first.statusCode, 200, first.body);
+    const second = await app.inject({ method: 'PUT', url: `/api/projects/${id}`, headers: { cookie }, payload: { revision: 2, data: { tasks: [{ id: 'b' }] } } });
+    assert.equal(second.statusCode, 200, second.body);
+
+    const restored = await app.inject({ method: 'POST', url: `/api/projects/${id}/restore`, headers: { cookie }, payload: { revision: 2 } });
+    assert.equal(restored.statusCode, 200, restored.body);
+    const body = JSON.parse(restored.body);
+    assert.equal(body.project.revision, 4, 'the restore is a new revision, not a rewrite');
+    assert.deepEqual(body.data, { tasks: [{ id: 'a' }] });
+
+    const revisions = await app.inject({ method: 'GET', url: `/api/projects/${id}/revisions`, headers: { cookie } });
+    const numbers = JSON.parse(revisions.body).revisions.map((entry: { revision: number }) => entry.revision).sort();
+    assert.deepEqual(numbers, [1, 2, 3, 4], "the creation, both saves and the restore are all still there");
+
+    const missing = await app.inject({ method: 'POST', url: `/api/projects/${id}/restore`, headers: { cookie }, payload: { revision: 99 } });
+    assert.equal(missing.statusCode, 404, missing.body);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a viewer is told by the server that they can read and not write', async () => {
+  const app = await fresh();
+  try {
+    const ownerCookie = await signUp(app, 'owner@access.test');
+    const created = await app.inject({ method: 'POST', url: '/api/projects', headers: { cookie: ownerCookie }, payload: { name: 'خط' } });
+    const id = JSON.parse(created.body).project.id as string;
+    const ownerView = await app.inject({ method: 'GET', url: `/api/projects/${id}`, headers: { cookie: ownerCookie } });
+    assert.equal(JSON.parse(ownerView.body).project.access, 'write');
+
+    const invite = await app.inject({
+      method: 'POST', url: '/api/users/invite', headers: { cookie: ownerCookie },
+      payload: { name: 'سارة', email: 'viewer@access.test', role: 'viewer' },
+    });
+    const temporary = JSON.parse(invite.body).temporaryPassword;
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'viewer@access.test', password: temporary } });
+    const viewerCookie = cookieOf(login);
+    await app.inject({
+      method: 'POST', url: '/api/auth/change-password', headers: { cookie: viewerCookie },
+      payload: { currentPassword: '', newPassword: 'viewer-pass-1' },
+    });
+    const relogin = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'viewer@access.test', password: 'viewer-pass-1' } });
+    const viewerView = await app.inject({ method: 'GET', url: `/api/projects/${id}`, headers: { cookie: cookieOf(relogin) } });
+    assert.equal(JSON.parse(viewerView.body).project.access, 'read');
+    const list = await app.inject({ method: 'GET', url: '/api/projects', headers: { cookie: cookieOf(relogin) } });
+    assert.equal(JSON.parse(list.body).projects[0].access, 'read');
+  } finally {
+    await app.close();
+  }
+});

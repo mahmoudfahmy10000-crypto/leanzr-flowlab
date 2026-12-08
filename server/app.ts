@@ -234,7 +234,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const session = await requireSession(request, reply);
     if (!session) return;
     const rows = await scoped(session.orgId, `SELECT ${projectRow} FROM projects WHERE org_id = $1 AND archived = false ORDER BY updated_at DESC`);
-    return { projects: rows.rows };
+    // What this person may do with each line, decided by the server: a viewer's screen must not
+    // have to guess, and must not guess "write".
+    const access = canWrite(session.role) ? 'write' : 'read';
+    return { projects: rows.rows.map((row) => ({ ...row, access })) };
   });
 
   app.post('/api/projects', async (request, reply) => {
@@ -266,7 +269,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const { id } = request.params as { id: string };
     const row = (await scoped(session.orgId, `SELECT ${projectRow} FROM projects WHERE org_id = $1 AND id = $2`, [id])).rows[0];
     if (!row) return reply.code(404).send({ error: 'not_found' });
-    return { project: row };
+    return { project: { ...row, access: canWrite(session.role) ? 'write' : 'read' } };
   });
 
   app.put('/api/projects/:id', async (request, reply) => {
@@ -299,6 +302,33 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const row = await scoped(session.orgId, 'UPDATE projects SET archived = true, updated_by = $2, updated_at = now() WHERE org_id = $1 AND id = $3 RETURNING id', [session.userId, id]);
     if (!row.rows.length) return reply.code(404).send({ error: 'not_found' });
     return { ok: true };
+  });
+
+  /**
+   * Put an old revision back. It does not rewrite history: the old data becomes the newest
+   * revision, so the version it replaced is still there to go back to.
+   */
+  app.post('/api/projects/:id/restore', async (request, reply) => {
+    const session = await requireWriter(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const body = request.body as { revision?: number };
+    if (!Number.isInteger(body.revision)) return reply.code(400).send({ error: 'revision_required' });
+    const wanted = (await scoped<{ data: unknown; note: string | null }>(
+      session.orgId, 'SELECT data, note FROM project_revisions WHERE org_id = $1 AND project_id = $2 AND revision = $3', [id, body.revision])).rows[0];
+    if (!wanted) return reply.code(404).send({ error: 'revision_not_found' });
+    const current = (await scoped<{ revision: number }>(session.orgId, 'SELECT revision FROM projects WHERE org_id = $1 AND id = $2 AND archived = false', [id])).rows[0];
+    if (!current) return reply.code(404).send({ error: 'not_found' });
+    const updated = await scoped<{ revision: number; data: unknown }>(session.orgId,
+      `UPDATE projects SET data = $2, revision = revision + 1, updated_by = $3, updated_at = now()
+       WHERE org_id = $1 AND id = $4 AND revision = $5 RETURNING revision, data`,
+      [JSON.stringify(wanted.data), session.userId, id, current.revision]);
+    if (!updated.rows.length) return reply.code(409).send({ error: 'revision_conflict' });
+    const saved = updated.rows[0];
+    await scoped(session.orgId,
+      'INSERT INTO project_revisions (org_id, id, project_id, revision, data, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [newId('rev'), id, saved.revision, JSON.stringify(saved.data), `restored from revision ${body.revision}`, session.userId]);
+    return { project: { revision: saved.revision }, data: saved.data };
   });
 
   app.get('/api/projects/:id/revisions', async (request, reply) => {
