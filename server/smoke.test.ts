@@ -63,7 +63,8 @@ test('the whole tenant story holds together', async () => {
     });
     assert.equal(inviteViewer.statusCode, 201, inviteViewer.body);
     const viewerPassword = JSON.parse(inviteViewer.body).temporaryPassword;
-    assert.equal(JSON.parse(inviteViewer.body).mustChangePassword, true);
+    assert.equal(typeof viewerPassword, 'string', 'a new account gets a temporary password');
+    assert.equal(JSON.parse(inviteViewer.body).existingAccount, false);
     const viewerLogin = await app.inject({
       method: 'POST', url: '/api/auth/login', payload: { email: 'viewer@nour.test', password: viewerPassword },
     });

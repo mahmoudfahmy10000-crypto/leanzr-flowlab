@@ -107,3 +107,22 @@ CREATE TABLE IF NOT EXISTS email_tokens (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS email_tokens_user_idx ON email_tokens (user_id, kind, created_at DESC);
+
+-- Who belongs to which factory. A person is one account (users) and can belong to more than one
+-- factory, with a different role in each. Authority for every request comes from here, not from
+-- users.role, which is kept only as the primary membership for older code paths.
+CREATE TABLE IF NOT EXISTS memberships (
+  id text PRIMARY KEY,
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  org_id text NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  role text NOT NULL CHECK (role IN ('owner', 'engineer', 'viewer')),
+  disabled_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, org_id)
+);
+CREATE INDEX IF NOT EXISTS memberships_org_idx ON memberships (org_id, created_at);
+
+-- Existing accounts become their first membership.
+INSERT INTO memberships (id, user_id, org_id, role)
+SELECT 'mem_' || u.id, u.id, u.org_id, u.role FROM users u
+WHERE NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.org_id = u.org_id);

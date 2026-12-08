@@ -130,10 +130,18 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     // The token is only a claim. Who the account is now, and whether it is still allowed in,
     // comes from the database on every request: that is what makes a disabled account, a role
     // change and a password change take effect immediately instead of in twelve hours.
-    const row = (await db.query<{ token_version: number; role: Role; must_change_password: boolean; disabled_at: string | null }>(
-      'SELECT token_version, role, must_change_password, disabled_at FROM users WHERE id = $1 AND org_id = $2',
-      [session.userId, session.orgId])).rows[0];
-    if (!row || row.disabled_at || (session.tokenVersion ?? 0) !== row.token_version) {
+    // The account and the membership in this particular factory, both live. A disabled account,
+    // a disabled membership, a role change and a password change all land here on the next
+    // request instead of waiting for a token to expire.
+    const row = (await db.query<{
+      token_version: number; must_change_password: boolean; account_disabled: string | null;
+      role: Role; membership_disabled: string | null;
+    }>(
+      `SELECT u.token_version, u.must_change_password, u.disabled_at AS account_disabled,
+              m.role, m.disabled_at AS membership_disabled
+       FROM users u JOIN memberships m ON m.user_id = u.id AND m.org_id = $2
+       WHERE u.id = $1`, [session.userId, session.orgId])).rows[0];
+    if (!row || row.account_disabled || row.membership_disabled || (session.tokenVersion ?? 0) !== row.token_version) {
       reply.code(401).send({ error: 'session_revoked' });
       return null;
     }
@@ -477,6 +485,60 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       text: `افتح الرابط لتأكيد بريدك (صالح 7 أيام):\n${linkTo(`/verify?token=${token}`)}\n\nOpen the link above to confirm your address (valid for 7 days).`,
     });
     return { ok: true };
+  });
+
+  // ---------------------------------------------------------------- members and the factory
+  app.patch('/api/users/:id', async (request, reply) => {
+    const session = await requireOwner(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const body = request.body as { role?: string };
+    if (body.role !== 'engineer' && body.role !== 'viewer') return reply.code(400).send({ error: 'invalid_role' });
+    return accountsApi.setRole(session, id, body.role);
+  });
+
+  app.post('/api/users/:id/disable', async (request, reply) => {
+    const session = await requireOwner(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    return accountsApi.setDisabled(session, id, true);
+  });
+
+  app.post('/api/users/:id/enable', async (request, reply) => {
+    const session = await requireOwner(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    return accountsApi.setDisabled(session, id, false);
+  });
+
+  app.post('/api/users/:id/transfer-ownership', async (request, reply) => {
+    const session = await requireOwner(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    return accountsApi.transferOwnership(session, id);
+  });
+
+  app.patch('/api/org', async (request, reply) => {
+    const session = await requireOwner(request, reply);
+    if (!session) return;
+    const body = request.body as { name?: string };
+    return accountsApi.renameOrg(session.orgId, String(body.name ?? ''));
+  });
+
+  /** Every factory this account belongs to. One account, several factories, one session at a time. */
+  app.get('/api/me/orgs', async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    return { orgs: await accountsApi.factories(session.userId) };
+  });
+
+  app.post('/api/auth/switch-org', async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const body = request.body as { orgId?: string };
+    const result = await accountsApi.switchTo(session, String(body.orgId ?? ''));
+    await signIn(result.session, reply);
+    return { ok: true, orgId: result.session.orgId, role: result.session.role };
   });
 
   // ---------------------------------------------------------------- billing
