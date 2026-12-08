@@ -1,5 +1,6 @@
 /** Application shell: session, language, and the route table. */
 import React, { useCallback, useEffect, useState } from 'react';
+import { claimStorageFor, releaseStorage } from './utils/account-storage.ts';
 import { api, type OrgInfo, type SessionUser } from './api.ts';
 import { I18nProvider } from './i18n/index.tsx';
 import { navigate, useRoute } from './router.ts';
@@ -35,6 +36,7 @@ function AppInner() {
   const refresh = useCallback(async () => {
     try {
       const result = await api.me();
+      claimStorageFor(result.user.id);
       setSession({ status: 'ready', user: result.user, org: result.org });
     } catch {
       setSession({ status: 'anon', user: null, org: null });
@@ -45,6 +47,7 @@ function AppInner() {
 
   const signOut = useCallback(async () => {
     try { await api.logout(); } catch { /* the session is gone either way */ }
+    await releaseStorage();
     setSession({ status: 'anon', user: null, org: null });
     navigate('/projects');
   }, []);
@@ -57,6 +60,7 @@ function AppInner() {
     return (
       <LoginPage
         onSignedIn={(user, org) => {
+          claimStorageFor(user.id);
           setSession({ status: 'ready', user, org });
           navigate('/projects');
         }}

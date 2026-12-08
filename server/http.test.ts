@@ -286,3 +286,18 @@ test('a registration that fails half way leaves no orphan factory', async () => 
     await db.close();
   }
 });
+
+test('every response carries the security headers, and the app still loads its own bundle', async () => {
+  const app = await fresh();
+  try {
+    const page = await app.inject({ method: 'GET', url: '/api/health' });
+    assert.match(String(page.headers['content-security-policy']), /default-src 'self'/);
+    assert.match(String(page.headers['content-security-policy']), /frame-ancestors 'none'/);
+    assert.equal(page.headers['x-content-type-options'], 'nosniff');
+    assert.ok(page.headers['strict-transport-security'], 'HSTS should be set');
+    // the policy must not block the built app's own script
+    assert.match(String(page.headers['content-security-policy']), /script-src 'self'/);
+  } finally {
+    await app.close();
+  }
+});
