@@ -1,5 +1,5 @@
 /** One database, two drivers: real Postgres in production, PGlite (Postgres in WASM) for tests and a laptop. */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
@@ -18,6 +18,7 @@ export interface Db {
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const schemaSql = readFileSync(join(here, 'schema.sql'), 'utf8');
+export const migrationsDir = join(here, 'migrations');
 
 export async function createDb(url = process.env.DATABASE_URL): Promise<Db> {
   if (!url || url.startsWith('pglite')) {
@@ -66,8 +67,33 @@ export async function createDb(url = process.env.DATABASE_URL): Promise<Db> {
   };
 }
 
-export async function migrate(db: Db) {
+/**
+ * The schema, then each numbered change that has not been applied yet.
+ *
+ * The baseline creates every table that does not exist yet and touches nothing else, so it is
+ * cheap on a database that is already there. A change made after a release lives in
+ * server/db/migrations as a numbered file, runs once, and is recorded in schema_migrations: a
+ * boot no longer takes a lock on every table to rewrite constraints that are already right, and
+ * the history of the schema is the list of files rather than one script that grows forever.
+ *
+ * Returns the versions applied by this call, which is empty on a database that is up to date.
+ */
+export async function migrate(db: Db): Promise<{ applied: string[] }> {
   await db.exec(schemaSql);
+  const done = new Set(
+    (await db.query<{ version: string }>('SELECT version FROM schema_migrations')).rows.map((row) => row.version),
+  );
+  const files = readdirSync(migrationsDir).filter((name) => name.endsWith('.sql')).sort();
+  const applied: string[] = [];
+  for (const file of files) {
+    if (done.has(file)) continue;
+    await db.exec(readFileSync(join(migrationsDir, file), 'utf8'));
+    // Recorded after the change lands. A file that fails is not recorded, so the next boot tries
+    // it again instead of leaving the database looking finished.
+    await db.query('INSERT INTO schema_migrations (version) VALUES ($1)', [file]);
+    applied.push(file);
+  }
+  return { applied };
 }
 
 /**
