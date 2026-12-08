@@ -1,0 +1,75 @@
+/** Project defaults and normalisation. Nothing here changes a value the user typed. */
+import type { CostingSettings, FlowProject, SkillLevel, Worker } from '../types/flowlab.ts';
+import { evBatteryModuleProject } from './sample-projects.ts';
+import { egyptianSampleProject } from './sample-line.ts';
+import { DEFAULT_COSTING } from '../../shared/money-math.mjs';
+import { DEFAULT_SKILL_LEVELS } from '../../shared/labour-model.mjs';
+
+export const defaultSkillLevels = (): SkillLevel[] =>
+  DEFAULT_SKILL_LEVELS.map((level) => ({ ...level, name: level.name }));
+
+export const defaultCosting = (project: FlowProject): CostingSettings => ({
+  ...DEFAULT_COSTING,
+  paidHoursPerShift: project.operatingParams?.hoursPerShift ?? 8,
+  shiftsPerDay: project.operatingParams?.shiftsPerDay ?? 1,
+  currency: 'EGP',
+});
+
+/** A project with the labour and costing fields guaranteed present. */
+export interface PreparedProject extends FlowProject {
+  skillLevels: SkillLevel[];
+  workers: Worker[];
+  stationWorkers: Record<string, string[]>;
+  costing: CostingSettings;
+}
+
+/** Fill the labour and costing fields a project created before this model would not have. */
+export function withDefaults(project: FlowProject): PreparedProject {
+  return {
+    ...project,
+    skillLevels: project.skillLevels?.length ? project.skillLevels : defaultSkillLevels(),
+    workers: project.workers ?? [],
+    stationWorkers: project.stationWorkers ?? {},
+    costing: project.costing ?? defaultCosting(project),
+    stations: project.stations.map((station) => ({ ...station, labourMode: station.labourMode ?? 'fixed' })),
+  };
+}
+
+const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+/** A blank line: one station, one task, so the engine has something valid to evaluate. */
+export function emptyProject(name: string): FlowProject {
+  const now = new Date().toISOString();
+  return withDefaults({
+    id: `proj-${now}`,
+    name,
+    partNumber: '',
+    plantLocation: '',
+    lastModified: now,
+    operatingParams: {
+      demandUnitsPerPeriod: 400,
+      demandPeriodDays: 1,
+      shiftsPerDay: 1,
+      hoursPerShift: 8,
+      plannedDowntimeMinutesPerShift: 40,
+      oeeTargetPercent: 85,
+      targetBufferPercent: 5,
+    },
+    stations: [{ id: 'station-1', code: 'ST-01', name: 'محطة 1', operatorCount: 1, labourMode: 'fixed' }],
+    tasks: [{
+      id: 'task-1', code: 'OP-010', name: 'مهمة 1', duration: 30, category: 'VA',
+      predecessors: [], assignedStationId: 'station-1', ergonomics: 'low',
+    }],
+    scenarios: [],
+    models: [],
+  });
+}
+
+export function sampleProject(): FlowProject {
+  return withDefaults(clone(evBatteryModuleProject));
+}
+
+/** The line a new user should see first: stages, times, named workers with levels. */
+export function starterProject(name?: string): FlowProject {
+  return withDefaults(clone(egyptianSampleProject(name)));
+}

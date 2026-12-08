@@ -1,0 +1,195 @@
+/**
+ * LEANZR FlowLab - Industrial Engineering & Lean Manufacturing Domain Models
+ */
+
+export type TaskCategory = 'VA' | 'NVAR' | 'NVA';
+// VA = Value-Add (Direct transformation)
+// NVAR = Non-Value-Add Required (Type 1 Waste / Incidental work: inspection, unwrapping, clamping)
+// NVA = Non-Value-Add (Type 2 Waste: searching, excess walking, rework, waiting)
+
+export type ErgonomicRating = 'low' | 'moderate' | 'high';
+
+export interface Task {
+  id: string;
+  code: string; // e.g. "OP-010"
+  name: string;
+  description?: string;
+  duration: number; // in seconds
+  category: TaskCategory;
+  predecessors: string[]; // task IDs that must complete before this task
+  assignedStationId: string | null; // null = in unassigned backlog
+  ergonomics: ErgonomicRating;
+  requiredSkills?: string[];
+  toolsAndFixtures?: string[];
+  /** Per-model time for this task. A model with no entry uses the shared duration. */
+  modelTimes?: Record<string, number>;
+  /** 'machine' time is the machine's, not the operator's: it is not divided by the crew. Absent means manual work. */
+  kind?: 'manual' | 'machine';
+  /** Tied to its station (a machine, a fixture, a jig): the optimizer never moves it. */
+  fixedStation?: boolean;
+  /** Tasks sharing a zone id must stand on the same station. */
+  zoneId?: string | null;
+  /** Task ids that must not share a station with this one. */
+  apartFrom?: string[];
+}
+
+/** A part number on a mixed-model line, and its share of the volume. */
+export interface ProductModel {
+  id: string;
+  name: string;
+  mixPercent: number;
+}
+
+export interface Workstation {
+  id: string;
+  name: string; // e.g. "Station 1: Cell Prep & QA"
+  code: string; // e.g. "ST-01"
+  operatorCount: number; // fixed: the exact headcount. variable: the maximum allowed
+  maxWorkplaceCapacity?: number; // max allowable operators or limit
+  description?: string;
+  // fixed   = this stage always runs with operatorCount people (a machine station is 1)
+  // variable = the stage may run with fewer; the engine reports the headcount it needs
+  labourMode?: 'fixed' | 'variable';
+  /** A machine cell: it keeps the tasks it has and receives nothing from the optimizer. */
+  fixed?: boolean;
+  /** Capabilities present at this station. Empty or absent means not recorded, not "no skills". */
+  skills?: string[];
+}
+
+/** A skill level and the speed factor it applies to a stage's base time (1 = standard). */
+export interface SkillLevel {
+  id: string;
+  name: string;
+  factor: number;
+}
+
+/** A named person. stationLevels maps a station id to a recorded level, or null/absent when unknown. */
+export interface Worker {
+  id: string;
+  name: string;
+  stationLevels: Record<string, string | null>;
+  notes?: string;
+}
+
+export interface CostingSettings {
+  labourRatePerHour: number;
+  overheadPercent: number;
+  materialPerUnit: number;
+  paidHoursPerShift: number;
+  shiftsPerDay: number;
+  workingDaysPerMonth: number;
+  currency: string;
+}
+
+export interface OperatingParameters {
+  demandUnitsPerPeriod: number; // e.g. 450 units
+  demandPeriodDays: number; // typically 1 day
+  shiftsPerDay: number; // e.g. 2 shifts
+  hoursPerShift: number; // e.g. 8.0 hours
+  plannedDowntimeMinutesPerShift: number; // e.g. 40 minutes (lunch, 2x 10m breaks, 10m 5S)
+  oeeTargetPercent: number; // e.g. 85%
+  targetBufferPercent: number; // e.g. 10% safety margin under takt
+}
+
+export interface StationCalculation {
+  station: Workstation;
+  tasks: Task[];
+  totalWorkContent: number; // sum of task times
+  stationCycleTime: number; // manual work per operator plus machine time; machines are not accelerated by people
+  stationOperators: number; // people-equivalent standing on the station
+  manualWorkContent: number; // task time that people do
+  machineWorkContent: number; // task time the machine does, sequential and not divided by operators
+  vaTime: number;
+  nvarTime: number;
+  nvaTime: number;
+  isBottleneck: boolean;
+  isOverTakt: boolean;
+  isOverTarget: boolean;
+  idleTimeSeconds: number; // max(0, taktTime - stationCycleTime)
+  utilizationPercent: number; // (stationCycleTime / taktTime) * 100
+}
+
+export type EngineeringStatus = 'valid' | 'invalid' | 'incomplete' | 'infeasible' | 'unsupported';
+
+export interface EngineeringReason {
+  code: string;
+  message: string;
+  status: Exclude<EngineeringStatus, 'valid'>;
+}
+
+export interface EngineeringAssessment {
+  status: EngineeringStatus;
+  reasons: EngineeringReason[];
+  assumptions: string[];
+}
+
+export interface LineCalculations {
+  assessment: EngineeringAssessment;
+  availableTimeSecondsPerDay: number;
+  availableTimeSecondsPerPeriod: number;
+  taktTimeSeconds: number;
+  targetCycleTimeSeconds: number;
+  totalWorkContentSeconds: number;
+  allocatedWorkContentSeconds: number;
+  allocatedVaRatioPercent: number;
+  bottleneckStationId: string | null;
+  bottleneckCycleTime: number;
+  theoreticalMinWorkstations: number; // Legacy alias of theoreticalMinOperators; not a physical station minimum
+  theoreticalMinOperators: number;
+  actualWorkstationsCount: number;
+  actualOperatorsCount: number;
+  lineBalancingEfficiencyPercent: number; // Sum(t_i) / (N * Bottleneck) * 100
+  balancingLossPercent: number; // 100 - Efficiency
+  smoothnessIndex: number; // sqrt(Sum((maxCT - CT_i)^2))
+  hourlyProductionCapacity: number; // 3600 / Bottleneck
+  dailyProductionCapacity: number; // (AvailableTime / Bottleneck)
+  periodProductionCapacity: number;
+  /** OEE applied to capacity: nominal assumes perfect running, this is what the line really makes. */
+  oeePercent: number;
+  effectiveHourlyCapacity: number;
+  effectiveDailyCapacity: number;
+  effectivePeriodCapacity: number;
+  taktAttainmentAchieved: boolean; // Bottleneck <= TaktTime
+  vaRatioPercent: number; // (Sum(VA) / Sum(Total)) * 100
+  stationCalculations: StationCalculation[];
+  unassignedTasks: Task[];
+  precedenceErrors: {
+    taskId: string;
+    taskCode: string;
+    predecessorId: string;
+    predecessorCode: string;
+    message: string;
+  }[];
+}
+
+export interface Scenario {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  stations: Workstation[];
+  tasks: Task[];
+  operatingParams: OperatingParameters;
+}
+
+export interface FlowProject {
+  id: string;
+  name: string;
+  partNumber: string;
+  plantLocation: string;
+  lastModified: string;
+  operatingParams: OperatingParameters;
+  stations: Workstation[];
+  tasks: Task[];
+  scenarios: Scenario[];
+  /** Part numbers sharing this line, with their share of the volume. */
+  models?: ProductModel[];
+  activeScenarioId?: string;
+  // Labour model. Optional so an older project still opens unchanged.
+  skillLevels?: SkillLevel[];
+  workers?: Worker[];
+  /** Who is off the line for this shift, saved with the plan when PERSIST_ABSENCE is on. */
+  absentWorkerIds?: string[];
+  stationWorkers?: Record<string, string[]>;
+  costing?: CostingSettings;
+}

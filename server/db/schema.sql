@@ -1,0 +1,66 @@
+-- LEANZR FlowLab - multi-tenant schema (PostgreSQL)
+CREATE TABLE IF NOT EXISTS organizations (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  plan text NOT NULL DEFAULT 'trial',
+  subscription_status text NOT NULL DEFAULT 'trialing',
+  stripe_customer_id text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id text PRIMARY KEY,
+  org_id text NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  email text NOT NULL,
+  password_hash text NOT NULL,
+  role text NOT NULL CHECK (role IN ('owner','engineer','viewer')),
+  locale text NOT NULL DEFAULT 'ar',
+  must_change_password boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (email)
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+  id text PRIMARY KEY,
+  org_id text NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  part_number text,
+  plant_location text,
+  data jsonb NOT NULL DEFAULT '{}'::jsonb,
+  revision integer NOT NULL DEFAULT 1,
+  archived boolean NOT NULL DEFAULT false,
+  created_by text,
+  updated_by text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS project_revisions (
+  id text PRIMARY KEY,
+  project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  org_id text NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  revision integer NOT NULL,
+  data jsonb NOT NULL,
+  note text,
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (project_id, revision)
+);
+
+CREATE TABLE IF NOT EXISTS time_studies (
+  id text PRIMARY KEY,
+  project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  org_id text NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  notes text,
+  status text NOT NULL DEFAULT 'draft',
+  elements jsonb NOT NULL DEFAULT '[]'::jsonb,
+  revision integer NOT NULL DEFAULT 1,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- Existing databases created before studies carried a revision.
+ALTER TABLE time_studies ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1;
+
+CREATE INDEX IF NOT EXISTS projects_org_idx ON projects (org_id);
+CREATE INDEX IF NOT EXISTS studies_org_idx ON time_studies (org_id);
+CREATE INDEX IF NOT EXISTS revisions_org_idx ON project_revisions (org_id);

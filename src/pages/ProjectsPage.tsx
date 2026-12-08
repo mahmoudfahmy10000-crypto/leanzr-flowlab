@@ -1,0 +1,220 @@
+import React, { useEffect, useState } from 'react';
+import { api, ApiRequestError, type OrgInfo, type OrgMember, type ProjectMeta, type SessionUser } from '../api.ts';
+import { useI18n } from '../i18n/index.tsx';
+import { Banner, buttonClass, Field, ghostButtonClass, inputClass, LanguageToggle, Spinner } from '../components/Shell.tsx';
+import { BackupPanel } from '../components/BackupPanel.tsx';
+import { lastProject, rememberProject } from '../utils/last-project.ts';
+import { navigate } from '../router.ts';
+import { emptyProject, starterProject } from '../utils/project-defaults.ts';
+
+export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
+  user: SessionUser;
+  org: OrgInfo | null;
+  onSignOut: () => void;
+  onChangePassword: () => void;
+}) {
+  const { t, formatNumber } = useI18n();
+  const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
+  const [members, setMembers] = useState<OrgMember[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [startFrom, setStartFrom] = useState<'sample' | 'empty'>('sample');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteName, setInviteName] = useState('');
+  const [inviteRole, setInviteRole] = useState<'engineer' | 'viewer'>('engineer');
+  const [tempPassword, setTempPassword] = useState<string | null>(null);
+
+  const load = async () => {
+    try {
+      const [list, organisation] = await Promise.all([api.projects(), api.org()]);
+      setProjects(list.projects);
+      setMembers(organisation.members);
+      // One line and nothing remembered yet: open it, so the first screen is the morning answer.
+      if (!lastProject() && list.projects.length === 1) {
+        rememberProject(list.projects[0].id);
+        navigate(`/p/${list.projects[0].id}`);
+      }
+    } catch (problem) {
+      setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+    }
+  };
+
+  useEffect(() => { void load(); }, []);
+
+  const create = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const data = startFrom === 'sample' ? starterProject(name.trim() || undefined) : emptyProject(name.trim() || 'خط جديد');
+      const result = await api.createProject({ ...data, name: name.trim() || data.name });
+      navigate(`/p/${result.project.id}`);
+    } catch (problem) {
+      setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const invite = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.addMember({ email: inviteEmail.trim(), name: inviteName.trim(), role: inviteRole });
+      setTempPassword(result.temporaryPassword);
+      setInviteEmail('');
+      setInviteName('');
+      await load();
+    } catch (problem) {
+      setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      <header className="border-b border-slate-800 bg-slate-900/50">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div>
+            <div className="text-lg font-bold">{t('LEANZR FlowLab')}</div>
+            <div className="text-xs text-slate-400">
+              {org?.name} · {t('Signed in as')} {user.name}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <LanguageToggle />
+            <button type="button" className={ghostButtonClass} onClick={onChangePassword}>{t('Change password')}</button>
+            <button type="button" className={ghostButtonClass} onClick={onSignOut}>{t('Sign out')}</button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6">
+        {error && <Banner tone="danger">{error}</Banner>}
+
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h1 className="text-xl font-semibold">{t('Projects')}</h1>
+            <button type="button" className={buttonClass} onClick={() => setCreating((open) => !open)}>
+              {t('New project')}
+            </button>
+          </div>
+
+          {creating && (
+            <form onSubmit={create} className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+              <Field label={t('Project name')}>
+                <input className={inputClass} value={name} onChange={(event) => setName(event.target.value)} required />
+              </Field>
+              <div className="flex flex-wrap gap-2 text-sm">
+                {(['sample', 'empty'] as const).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => setStartFrom(option)}
+                    aria-pressed={startFrom === option}
+                    className={`rounded-lg border px-3 py-2 ${
+                      startFrom === option ? 'border-cyan-500 bg-cyan-500/10 text-cyan-200' : 'border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {option === 'sample' ? t('Start from the sample line') : t('Empty line')}
+                  </button>
+                ))}
+              </div>
+              <button type="submit" className={buttonClass} disabled={busy}>{busy ? t('Working') : t('Create project')}</button>
+            </form>
+          )}
+
+          <BackupPanel onRestored={() => { void load(); }} />
+
+          {projects === null && <Spinner label={t('Loading')} />}
+          {projects?.length === 0 && <Banner tone="info">{t('No projects yet. Create the first line.')}</Banner>}
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {projects?.map((project) => (
+              <li key={project.id} className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <button type="button" className="text-start text-base font-semibold hover:text-cyan-300" onClick={() => navigate(`/p/${project.id}`)}>
+                      {project.name}
+                    </button>
+                    <div className="text-xs text-slate-400">
+                      {project.partNumber || '—'} · {t('Revision')} {formatNumber(project.revision, 0)}
+                      {project.shared && <> · {t('Shared')}</>}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {t('Last saved')}: {new Date(project.updatedAt).toLocaleString()} {t('by')} {project.updatedByName || '—'}
+                    </div>
+                  </div>
+                  <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${project.id}`)}>{t('Open')}</button>
+                </div>
+                <div className="mt-3 flex gap-2 text-xs">
+                  <button
+                    type="button"
+                    className="text-slate-400 underline hover:text-white"
+                    onClick={async () => {
+                      await api.duplicateProject(project.id, `${project.name} (copy)`);
+                      await load();
+                    }}
+                  >
+                    {t('Duplicate')}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-slate-400 underline hover:text-rose-300"
+                    onClick={async () => {
+                      await api.archiveProject(project.id);
+                      await load();
+                    }}
+                  >
+                    {t('Archive')}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-semibold">{t('Team')}</h2>
+          <ul className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-900/40 text-sm">
+            {members.map((member) => (
+              <li key={member.id} className="flex items-center justify-between gap-2 px-4 py-2">
+                <span>{member.name} <span className="text-xs text-slate-500">{member.email}</span></span>
+                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs">
+                  {member.role === 'owner' ? t('Owner') : member.role === 'engineer' ? t('Engineer') : t('Viewer')}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {org?.role === 'owner' && (
+            <form onSubmit={invite} className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/40 p-4 sm:grid-cols-4">
+              <Field label={t('Add a team member')}>
+                <input className={inputClass} value={inviteName} onChange={(event) => setInviteName(event.target.value)} required />
+              </Field>
+              <Field label={t('Email')}>
+                <input className={inputClass} type="email" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} required />
+              </Field>
+              <Field label={t('Role')}>
+                <select className={inputClass} value={inviteRole} onChange={(event) => setInviteRole(event.target.value as 'engineer' | 'viewer')}>
+                  <option value="engineer">{t('Engineer')}</option>
+                  <option value="viewer">{t('Viewer')}</option>
+                </select>
+              </Field>
+              <div className="flex items-end">
+                <button type="submit" className={buttonClass} disabled={busy}>{t('Invite')}</button>
+              </div>
+            </form>
+          )}
+          {tempPassword && (
+            <Banner tone="warn" title={t('Temporary password (shown once, they change it on first sign-in)')}>
+              <code className="text-lg font-bold tracking-wider">{tempPassword}</code>
+            </Banner>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+}

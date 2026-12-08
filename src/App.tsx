@@ -1,0 +1,116 @@
+/** Application shell: session, language, and the route table. */
+import React, { useCallback, useEffect, useState } from 'react';
+import { api, type OrgInfo, type SessionUser } from './api.ts';
+import { I18nProvider } from './i18n/index.tsx';
+import { navigate, useRoute } from './router.ts';
+import { lastProject } from './utils/last-project.ts';
+import { LoginPage } from './pages/LoginPage.tsx';
+import { ProjectsPage } from './pages/ProjectsPage.tsx';
+import { ChangePasswordPage } from './pages/ChangePasswordPage.tsx';
+import { StudioPage } from './pages/StudioPage.tsx';
+import { MorningPage } from './pages/MorningPage.tsx';
+import { StudyPage } from './pages/StudyPage.tsx';
+import { ReportPage } from './pages/ReportPage.tsx';
+import { Spinner } from './components/Shell.tsx';
+
+interface SessionState {
+  status: 'loading' | 'anon' | 'ready';
+  user: SessionUser | null;
+  org: OrgInfo | null;
+}
+
+function AppInner() {
+  const route = useRoute();
+  const [session, setSession] = useState<SessionState>({ status: 'loading', user: null, org: null });
+  const [changingPassword, setChangingPassword] = useState(false);
+
+  // A returning user lands on the line he works on, not on a list to click through.
+  useEffect(() => {
+    const raw = window.location.hash.replace(/^#/, '');
+    if (raw && raw !== '/') return;
+    const last = lastProject();
+    navigate(last ? `/p/${last}` : '/projects');
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const result = await api.me();
+      setSession({ status: 'ready', user: result.user, org: result.org });
+    } catch {
+      setSession({ status: 'anon', user: null, org: null });
+    }
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const signOut = useCallback(async () => {
+    try { await api.logout(); } catch { /* the session is gone either way */ }
+    setSession({ status: 'anon', user: null, org: null });
+    navigate('/projects');
+  }, []);
+
+  if (session.status === 'loading') {
+    return <div className="flex min-h-screen items-center justify-center bg-slate-950"><Spinner /></div>;
+  }
+
+  if (!session.user) {
+    return (
+      <LoginPage
+        onSignedIn={(user, org) => {
+          setSession({ status: 'ready', user, org });
+          navigate('/projects');
+        }}
+      />
+    );
+  }
+
+  if (session.user.mustChangePassword || changingPassword) {
+    return (
+      <ChangePasswordPage
+        forced={session.user.mustChangePassword}
+        onDone={() => { setChangingPassword(false); void refresh(); }}
+        onCancel={session.user.mustChangePassword ? undefined : () => setChangingPassword(false)}
+      />
+    );
+  }
+
+  const [first, id, section, third] = route.segments;
+  if (first === 'p' && id) {
+    if (section === 'study') {
+      return <StudyPage projectId={id} studyId={third} onBack={() => navigate(`/p/${id}`)} />;
+    }
+    if (section === 'report') {
+      return <ReportPage projectId={id} onBack={() => navigate(`/p/${id}`)} />;
+    }
+    if (section === 'studio') {
+      return (
+        <StudioPage
+          projectId={id}
+          user={session.user}
+          org={session.org}
+          onSignOut={signOut}
+          onOpenStudy={() => navigate(`/p/${id}/study`)}
+          onOpenReport={() => navigate(`/p/${id}/report`)}
+        />
+      );
+    }
+    return <MorningPage projectId={id} onSignOut={signOut} />;
+  }
+
+  return (
+    <ProjectsPage
+      user={session.user}
+      org={session.org}
+      onSignOut={signOut}
+      onChangePassword={() => setChangingPassword(true)}
+    />
+  );
+}
+
+export default function App() {
+  return (
+    <I18nProvider>
+      <AppInner />
+    </I18nProvider>
+  );
+}

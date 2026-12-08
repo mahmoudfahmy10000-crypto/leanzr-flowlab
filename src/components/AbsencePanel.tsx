@@ -1,0 +1,211 @@
+/** Absence: tap who is missing, read what changes, apply it. */
+import React, { useMemo, useState } from 'react';
+import type { FlowProject } from '../types/flowlab.ts';
+import { useI18n } from '../i18n/index.tsx';
+import { Banner, buttonClass, ghostButtonClass } from './Shell.tsx';
+import { absencePlan } from '../utils/evaluate.ts';
+
+import type { AbsencePlan } from '../utils/evaluate.ts';
+
+type Plan = AbsencePlan;
+
+/** One plain sentence naming the single most useful change. */
+export function absenceSentence(plan: Plan, t: (key: string, params?: Record<string, string | number>) => string): string {
+  const filled = plan.changes.flatMap((change) => change.filled.map((fill) => ({ ...fill, stationCode: change.stationCode })));
+  const uncovered = plan.changes.flatMap((change) => change.uncovered.map((entry) => ({ ...entry, stationCode: change.stationCode })));
+  const shortStations = plan.changes.filter((change) => change.shortStaffed);
+  if (plan.status === 'nobody_absent') {
+    return t('Everyone is on the line. It runs as planned: {units} units this shift.', {
+      units: plan.before.capacityPerShift === null ? '—' : Math.floor(plan.before.capacityPerShift),
+    });
+  }
+  if (uncovered.length) {
+    const first = uncovered[0];
+    return t('{station} has nobody. You need a {level} there. Today the line makes {units} units instead of {planned}.', {
+      station: first.stationCode,
+      level: first.minLevel?.levelName ?? t('worker'),
+      units: plan.after.capacityPerShift === null ? '—' : Math.floor(plan.after.capacityPerShift),
+      planned: plan.before.capacityPerShift === null ? '—' : Math.floor(plan.before.capacityPerShift),
+    });
+  }
+  if (plan.decisions.length) {
+    const decision = plan.decisions[0];
+    return t('{station} is short and the only free person is {name}, whose level there is not recorded. Record it, or the line stays short.', {
+      station: decision.stationCode,
+      name: decision.candidates[0]?.name ?? '—',
+    });
+  }
+  if (filled.length) {
+    const move = filled[0];
+    const parts = [t('Move {name} to {station}.', { name: move.name, station: move.stationCode })];
+    if (shortStations.length) {
+      parts.push(t('Leave {station} with {count} worker.', { station: shortStations[0].stationCode, count: shortStations[0].filled.length }));
+    }
+    return parts.join(' ');
+  }
+  return t('Everyone is on the line. It runs as planned.');
+}
+
+export function AbsencePanel({ project, readOnly, onApply }: {
+  project: FlowProject;
+  readOnly: boolean;
+  onApply: (next: FlowProject, note: string) => void;
+}) {
+  const { t, formatNumber } = useI18n();
+  const workers = project.workers ?? [];
+  const [absent, setAbsent] = useState<string[]>([]);
+  const result = useMemo(() => absencePlan(project, absent), [project, absent]);
+  const { plan, planUnitsPerShift, nowUnitsPerShift, lostUnits, recoveryMinutes } = result;
+
+  if (!workers.length) {
+    return <Banner tone="info">{t('Record the people on the line first, in the workers tab. Without names there is nothing to rebalance.')}</Banner>;
+  }
+
+  const tone = plan.status === 'ok' || plan.status === 'nobody_absent' ? 'ok'
+    : plan.status === 'over_takt' || plan.status === 'needs_decision' ? 'warn' : 'danger';
+
+  return (
+    <div className="space-y-5">
+      <section className="space-y-2">
+        <h2 className="text-base font-semibold">{t('Who is not on the line today?')}</h2>
+        <p className="text-xs text-slate-400">{t('Everyone is present by default. Tap only the absentees.')}</p>
+        <div className="flex flex-wrap gap-2">
+          {workers.map((worker) => {
+            const isAbsent = absent.includes(worker.id);
+            return (
+              <button
+                key={worker.id}
+                type="button"
+                disabled={readOnly}
+                aria-pressed={isAbsent}
+                onClick={() => setAbsent(isAbsent ? absent.filter((id) => id !== worker.id) : [...absent, worker.id])}
+                className={`rounded-full border px-3 py-1.5 text-sm transition ${
+                  isAbsent ? 'border-rose-500 bg-rose-500/15 text-rose-200' : 'border-slate-700 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                {worker.name}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <Banner tone={tone as 'ok' | 'warn' | 'danger'}>
+        <p className="text-base leading-relaxed">{absenceSentence(plan, t)}</p>
+      </Banner>
+
+      <section className="grid gap-3 sm:grid-cols-4">
+        {[
+          { label: t('Planned output per shift'), value: planUnitsPerShift === null ? '—' : Math.floor(planUnitsPerShift) },
+          { label: t('Output now per shift'), value: nowUnitsPerShift === null ? '—' : Math.floor(nowUnitsPerShift) },
+          { label: t('Units lost'), value: lostUnits === null ? '—' : Math.floor(lostUnits) },
+          { label: t('Minutes to recover the plan'), value: recoveryMinutes === null ? '—' : Math.ceil(recoveryMinutes) },
+        ].map((card) => (
+          <div key={card.label} className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+            <div className="text-xs text-slate-400">{card.label}</div>
+            <div className="text-2xl font-bold tabular-nums">{card.value}</div>
+          </div>
+        ))}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-base font-semibold">{t('What changed')}</h2>
+        {plan.changes.length === 0 && <p className="text-sm text-slate-400">{t('Nothing moved')}</p>}
+        <div className="space-y-2">
+          {plan.changes.map((change) => (
+            <div key={change.stationId} className="rounded-xl border border-slate-800 bg-slate-900/40 p-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">{change.stationCode} · {change.stationName}</span>
+                <span className={change.shortStaffed ? 'text-amber-300' : 'text-emerald-300'}>
+                  {change.shortStaffed ? t('Left short') : t('Covered')}
+                </span>
+              </div>
+              {change.lost.length > 0 && (
+                <div className="text-xs text-slate-400">
+                  {t('Out')}: {change.lost.map((entry) => `${entry.name}${entry.levelName ? ` (${entry.levelName})` : ''}`).join('، ')}
+                </div>
+              )}
+              {change.filled.length > 0 && (
+                <div className="text-xs text-slate-300">
+                  {t('Covered by')}: {change.filled.map((entry) => `${entry.name} (${entry.levelName}${entry.sameLevel ? '' : `, ${t('different level')}`})`).join('، ')}
+                </div>
+              )}
+              {change.uncovered.map((entry) => (
+                <div key={entry.id} className="text-xs text-rose-300">
+                  {t('No replacement for {name}.', { name: entry.name })}{' '}
+                  {entry.minLevel?.levelName
+                    ? t('The slowest level that still meets takt here is {level}.', { level: entry.minLevel.levelName })
+                    : t('No recorded level is fast enough for this stage at the current takt.')}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+        {plan.decisions.map((decision) => (
+          <Banner key={decision.stationId} tone="warn">
+            {t('{station}: {name} is free but has no recorded level here. Record the level in the workers tab; the engine will not guess it.', {
+              station: decision.stationCode,
+              name: decision.candidates.map((candidate) => candidate.name).join('، '),
+            })}
+          </Banner>
+        ))}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-base font-semibold">{t('Who stands where')}</h2>
+        <div className="overflow-x-auto rounded-xl border border-slate-800">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-900/70 text-xs text-slate-400">
+              <tr>
+                <th className="px-3 py-2 text-start">{t('Station')}</th>
+                <th className="px-3 py-2 text-start">{t('Workers')}</th>
+                <th className="px-3 py-2 text-start">{t('Stage time')}</th>
+                <th className="px-3 py-2 text-start">{t('Output per hour')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {plan.after.stations.map((station) => (
+                <tr key={station.stationId} className="border-t border-slate-800">
+                  <td className="whitespace-nowrap px-3 py-2 tabular-nums">{station.code}</td>
+                  <td className="px-3 py-2">
+                    {station.workers.length === 0
+                      ? <span className="text-rose-300">{t('Nobody')}</span>
+                      : station.workers.map((person) => (
+                        <span key={person.id} className={person.factor === null ? 'text-amber-300' : ''}>
+                          {person.name}{person.levelName ? ` (${person.levelName})` : ` (${t('Unknown')})`}{' '}
+                        </span>
+                      ))}
+                  </td>
+                  <td className="px-3 py-2 tabular-nums">
+                    {station.effectiveCycle === null ? '—' : `${formatNumber(station.effectiveCycle, 1)}s`}
+                  </td>
+                  <td className="px-3 py-2 tabular-nums">
+                    {station.throughputPerHour === null ? '—' : formatNumber(station.throughputPerHour, 0)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-slate-500">
+          {t('The station order is respected: no element is placed before one of its prerequisites.')}{' '}
+          {plan.after.complete ? t('Every stage has a recorded level.') : t('Stages marked unknown cannot be costed or timed until a level is recorded.')}
+        </p>
+      </section>
+
+      {!readOnly && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={plan.status === 'nobody_absent'}
+            onClick={() => onApply({ ...project, stationWorkers: plan.stationWorkers }, t('Absence plan applied'))}
+          >
+            {t('Apply this arrangement')}
+          </button>
+          <button type="button" className={ghostButtonClass} onClick={() => setAbsent([])}>{t('Reset')}</button>
+        </div>
+      )}
+    </div>
+  );
+}

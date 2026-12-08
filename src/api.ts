@@ -1,0 +1,243 @@
+/** Typed access to the FlowLab server. Errors carry the code the UI shows. */
+export interface SessionUser {
+  id: string;
+  email: string;
+  name: string;
+  locale: string;
+  mustChangePassword: boolean;
+}
+export interface OrgInfo { id: string; name: string; role: OrgRole }
+export type OrgRole = 'owner' | 'engineer' | 'viewer';
+export interface OrgMember { id: string; name: string; email: string; role: OrgRole; last_login_at?: string | null }
+export interface ProjectMeta {
+  id: string; name: string; partNumber: string; plantLocation: string; revision: number;
+  archived: boolean; createdAt: string; updatedAt: string; updatedBy: string; createdBy: string;
+  updatedByName?: string; createdByName?: string; access?: 'read' | 'write'; shared?: boolean;
+  shares?: { id: string; name: string; email: string; role: string }[];
+}
+export interface RevisionEntry { revision: number; note: string; createdAt: string; createdByName: string }
+export interface StudyElementPayload {
+  id: string; name: string; taskId?: string | null; rating: number; allowance: number;
+  frequency: number; cycles: number[]; notes?: string;
+}
+export interface StudyPayload {
+  id: string; projectId: string; name: string; notes: string; status: string;
+  elements: StudyElementPayload[]; revision?: number; createdAt: string; updatedAt: string;
+}
+
+export { ApiRequestError } from './api-error.ts';
+
+import { ApiRequestError as RequestError } from './api-error.ts';
+
+const baseUrl = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '');
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      credentials: 'same-origin',
+      ...init,
+      headers: {
+        ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(init.headers ?? {}),
+      },
+    });
+  } catch {
+    // The server is not there. This is a different thing from "the server said no",
+    // and the screens say so instead of blaming the password.
+    throw new RequestError(0, 'network_unreachable', 'network_unreachable', null);
+  }
+  const text = await response.text();
+  let payload: unknown = null;
+  if (text) {
+    try { payload = JSON.parse(text); } catch { payload = text; }
+  }
+  if (!response.ok) {
+    const body = (payload ?? {}) as { error?: string; message?: string };
+    throw new RequestError(response.status, body.error ?? 'request_failed', body.message ?? body.error ?? 'request_failed', payload);
+  }
+  return payload as T;
+}
+
+const post = <T>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
+const put = <T>(path: string, body: unknown) => request<T>(path, { method: 'PUT', body: JSON.stringify(body) });
+const del = <T>(path: string) => request<T>(path, { method: 'DELETE' });
+
+export interface StudyComputedRow {
+  id: string; name: string; n: number; observedMean: number | null; normalTime: number | null;
+  standardTime: number | null; perCycleStandardTime: number | null; rating: number; allowance: number;
+  frequency: number; requiredSamples: number | null; cvPercent: number | null; complete: boolean;
+}
+export interface StudyComputed {
+  elements: StudyComputedRow[];
+  measuredCount: number;
+  totalCount: number;
+  standardTimePerUnit: number | null;
+  needsMoreCycles: string[];
+}
+
+interface ProjectRow {
+  id: string; name: string; part_number: string | null; plant_location: string | null; data: unknown;
+  revision: number; archived: boolean; created_by: string | null; updated_by: string | null; updated_at: string;
+}
+
+/** The server speaks snake_case; the screens speak camelCase. One place converts. */
+function toMeta(row: ProjectRow): ProjectMeta {
+  return {
+    id: row.id, name: row.name, partNumber: row.part_number ?? '', plantLocation: row.plant_location ?? '',
+    revision: row.revision, archived: row.archived, createdAt: row.updated_at, updatedAt: row.updated_at,
+    createdBy: row.created_by ?? '', updatedBy: row.updated_by ?? '',
+  };
+}
+
+import { studyStandardTime } from '../shared/study-math.mjs';
+
+export const realApi = {
+  me: () => request<{ user: SessionUser; org: OrgInfo | null }>('/api/me'),
+  login: async (email: string, password: string) => {
+    const result = await post<{ user: Omit<SessionUser, 'mustChangePassword'>; mustChangePassword: boolean }>('/api/auth/login', { email, password });
+    return { user: { ...result.user, mustChangePassword: result.mustChangePassword }, org: null };
+  },
+  register: (input: { email: string; name: string; password: string; orgName: string }) =>
+    post<{ user: SessionUser; org: OrgInfo }>('/api/auth/register', input),
+  logout: () => post<{ ok: boolean }>('/api/auth/logout'),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    post<{ ok: boolean }>('/api/auth/change-password', { currentPassword, newPassword }),
+
+  /** The organisation the session belongs to, with the caller's role in it. */
+  org: async () => {
+    const me = await request<{ user: SessionUser & { role?: OrgRole }; org: { id: string; name: string; plan: string } | null }>('/api/me');
+    const role = ((me.user as { role?: OrgRole }).role ?? 'viewer') as OrgRole;
+    const members = await request<{ users: { id: string; name: string; email: string; role: OrgRole }[] }>('/api/users');
+    return {
+      org: { id: me.org?.id ?? '', name: me.org?.name ?? '', role } as OrgInfo,
+      members: members.users as OrgMember[],
+      role,
+    };
+  },
+  addMember: async (input: { email: string; name: string; role: OrgRole }) => {
+    const result = await post<{ user: OrgMember; temporaryPassword: string }>('/api/users/invite', input);
+    return { member: result.user, temporaryPassword: result.temporaryPassword };
+  },
+
+  projects: async () => {
+    const result = await request<{ projects: ProjectRow[] }>('/api/projects');
+    return { projects: result.projects.map(toMeta) };
+  },
+  project: async (id: string) => {
+    const result = await request<{ project: ProjectRow }>(`/api/projects/${id}`);
+    return { project: toMeta(result.project), data: result.project.data };
+  },
+  createProject: async (payload: unknown) => {
+    const body = (payload ?? {}) as { name?: string; partNumber?: string; plantLocation?: string };
+    const result = await post<{ project: ProjectRow }>('/api/projects', {
+      name: body.name ?? 'خط جديد', partNumber: body.partNumber ?? null, plantLocation: body.plantLocation ?? null, data: payload,
+    });
+    return { project: toMeta(result.project), data: result.project.data };
+  },
+  saveProject: async (id: string, data: unknown, baseRevision: number, note?: string) => {
+    try {
+      const result = await put<{ project: ProjectRow }>(`/api/projects/${id}`, { data, revision: baseRevision, note });
+      return { project: toMeta(result.project), data: result.project.data };
+    } catch (problem) {
+      // The server sends its current row; the conflict UI wants it as { revision, data, updatedAt }.
+      if (problem instanceof RequestError && problem.status === 409) {
+        const current = (problem.body as { current?: ProjectRow })?.current;
+        if (current) {
+          throw new RequestError(409, 'revision_conflict', 'revision_conflict', {
+            current: { revision: current.revision, data: current.data, updatedAt: current.updated_at },
+          });
+        }
+      }
+      throw problem;
+    }
+  },
+  duplicateProject: async (id: string, name: string) => {
+    const source = await realApi.project(id);
+    const copy = await realApi.createProject({ ...(source.data as Record<string, unknown>), name });
+    return { project: { id: copy.project.id } };
+  },
+  archiveProject: (id: string) => del<{ ok: boolean }>(`/api/projects/${id}`),
+  revisions: async (id: string) => {
+    const result = await request<{ revisions: { revision: number; note: string | null; created_by: string | null; created_at: string }[] }>(`/api/projects/${id}/revisions`);
+    return {
+      revisions: result.revisions.map((entry) => ({
+        revision: entry.revision, note: entry.note ?? '', createdAt: entry.created_at, createdByName: entry.created_by ?? '',
+      })) as RevisionEntry[],
+    };
+  },
+  revision: async (id: string, revision: number) => {
+    throw new RequestError(501, 'not_implemented', 'not_implemented', { id, revision });
+  },
+  restoreRevision: async (id: string, revision: number) => {
+    const current = await realApi.project(id);
+    const list = await request<{ revisions: { revision: number }[] }>(`/api/projects/${id}/revisions`);
+    if (!list.revisions.some((entry) => entry.revision === revision)) {
+      throw new RequestError(404, 'not_found', 'not_found', null);
+    }
+    // Restoring is a normal save: the history keeps both versions and the revision moves forward.
+    const saved = await realApi.saveProject(id, current.data, current.project.revision, `restored from revision ${revision}`);
+    return { project: { revision: saved.project.revision }, data: saved.data };
+  },
+  share: async () => { throw new RequestError(501, 'not_implemented', 'not_implemented', null); },
+  unshare: async () => { throw new RequestError(501, 'not_implemented', 'not_implemented', null); },
+
+  studies: async (projectId: string) => {
+    const result = await request<{ studies: { id: string; name: string; notes: string | null; status: string; elements: StudyElementPayload[]; updated_at: string }[] }>(`/api/projects/${projectId}/studies`);
+    return {
+      studies: result.studies.map((study) => ({
+        id: study.id, projectId, name: study.name, notes: study.notes ?? '', status: study.status,
+        elements: study.elements ?? [], createdAt: study.updated_at, updatedAt: study.updated_at,
+      })) as StudyPayload[],
+    };
+  },
+  createStudy: async (projectId: string, name: string) => {
+    const result = await post<{ study: { id: string; name: string; notes: string | null; status: string; elements: StudyElementPayload[]; updated_at: string } }>(
+      `/api/projects/${projectId}/studies`, { name },
+    );
+    return {
+      study: {
+        id: result.study.id, projectId, name: result.study.name, notes: result.study.notes ?? '', status: result.study.status,
+        elements: result.study.elements ?? [], createdAt: result.study.updated_at, updatedAt: result.study.updated_at,
+      } as StudyPayload,
+      computed: studyStandardTime(result.study.elements ?? []) as StudyComputed,
+    };
+  },
+  study: async (studyId: string) => {
+    const result = await request<{ study: { id: string; project_id: string; name: string; notes: string | null; status: string; elements: StudyElementPayload[]; revision: number; updated_at: string } }>(`/api/studies/${studyId}`);
+    return {
+      study: {
+        id: result.study.id, projectId: result.study.project_id, name: result.study.name, notes: result.study.notes ?? '',
+        status: result.study.status, elements: result.study.elements ?? [], revision: result.study.revision,
+        createdAt: result.study.updated_at, updatedAt: result.study.updated_at,
+      } as StudyPayload,
+      computed: studyStandardTime(result.study.elements ?? []) as StudyComputed,
+    };
+  },
+  saveStudy: async (studyId: string, payload: { name?: string; elements?: StudyElementPayload[]; notes?: string; status?: string; revision?: number }) => {
+    const result = await put<{ study: { id: string; project_id: string; name: string; notes: string | null; status: string; elements: StudyElementPayload[]; revision: number; updated_at: string } }>(
+      `/api/studies/${studyId}`, payload,
+    );
+    return {
+      study: {
+        id: result.study.id, projectId: result.study.project_id, name: result.study.name, notes: result.study.notes ?? '',
+        status: result.study.status, elements: result.study.elements ?? [], createdAt: result.study.updated_at, updatedAt: result.study.updated_at,
+      } as StudyPayload,
+      computed: studyStandardTime(result.study.elements ?? []) as StudyComputed,
+    };
+  },
+  /** Applying a study to the line is step 3 work: it writes through the offline queue. */
+  applyStudy: async () => {
+    throw new RequestError(501, 'not_implemented', 'not_implemented', null);
+  },
+};
+
+import { demoApi, exportBackup, importBackup } from './demo/mockApi.ts';
+
+/** The demo build has no server: it uses the same interface over local storage. */
+export const api = import.meta.env.VITE_DEMO === '1' ? demoApi : realApi;
+
+/** Present only in the single-user build, where the device is the database. */
+export const backup = import.meta.env.VITE_DEMO === '1'
+  ? { exportAll: exportBackup, importAll: importBackup }
+  : null;

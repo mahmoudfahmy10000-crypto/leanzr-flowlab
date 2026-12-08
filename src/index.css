@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+html[lang="ar"] body {
+  font-family: "Segoe UI", Tahoma, "Noto Naskh Arabic", "Noto Sans Arabic", "Cairo", system-ui, sans-serif;
+}
+
+html[lang="en"] body {
+  font-family: "Segoe UI", system-ui, -apple-system, "Noto Sans", Arial, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #020617;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* Long Arabic labels stay readable inside dense tables. */
+table {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The shift sheet and the report are the only light surfaces. */
+.print-sheet {
+  color-scheme: light;
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  body {
+    background: #fff;
+  }
+  header,
+  nav,
+  button,
+  .no-print {
+    display: none !important;
+  }
+  .print-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 6mm !important;
+    max-width: 100% !important;
+    overflow: hidden;
+  }
+  /* A long station row must wrap inside the page, never push the sheet past it. */
+  .print-sheet table {
+    table-layout: fixed;
+    width: 100%;
+  }
+  .print-sheet th,
+  .print-sheet td {
+    overflow-wrap: anywhere;
+    padding-inline: 4px !important;
+    font-size: 11px !important;
+  }
+  main {
+    padding: 0 !important;
+  }
+}

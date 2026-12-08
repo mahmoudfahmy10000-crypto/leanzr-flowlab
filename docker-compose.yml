@@ -1,0 +1,35 @@
+# One command: docker compose up --build
+# Postgres + API + the built site on http://localhost:8787
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: leanzr
+      POSTGRES_PASSWORD: leanzr
+      POSTGRES_DB: leanzr
+    volumes:
+      - leanzr-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U leanzr -d leanzr"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://leanzr:leanzr@db:5432/leanzr
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+      PORT: 8787
+      SITE_DIR: /app/dist-site
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    ports:
+      - "8787:8787"
+    command: sh -c "npx tsx server/migrate.ts && npx tsx server/seed.ts && npx tsx server/index.ts"
+
+volumes:
+  leanzr-db:

@@ -1,0 +1,245 @@
+/** The front door: who is missing today, what to change, what it costs. */
+import React, { useEffect, useMemo, useState } from 'react';
+import type { FlowProject } from '../types/flowlab.ts';
+import { useProject } from '../hooks/useProject.ts';
+import { useI18n } from '../i18n/index.tsx';
+import { Banner, buttonClass, ghostButtonClass, LanguageToggle, Spinner } from '../components/Shell.tsx';
+import { absencePlan, evaluateProject } from '../utils/evaluate.ts';
+import { absenceSentence } from '../components/AbsencePanel.tsx';
+import { ShiftSheet, type SheetRow } from '../report/ShiftSheet.tsx';
+import { navigate } from '../router.ts';
+import { rememberProject } from '../utils/last-project.ts';
+
+export function MorningPage({ projectId, onSignOut }: { projectId: string; onSignOut: () => void }) {
+  const { t, formatNumber } = useI18n();
+  useEffect(() => { rememberProject(projectId); }, [projectId]);
+  const { state, load, save } = useProject(projectId);
+  const [absentDraft, setAbsentDraft] = useState<string[] | null>(null);
+  const [absenceNote, setAbsenceNote] = useState<string | null>(null);
+  const [showSheet, setShowSheet] = useState(false);
+
+  const project: FlowProject | null = state.project;
+  const absent: string[] = absentDraft ?? project?.absentWorkerIds ?? [];
+  const toggleAbsent = (workerId: string) => {
+    const next = absent.includes(workerId) ? absent.filter((id) => id !== workerId) : [...absent, workerId];
+    setAbsentDraft(next);
+    if (!project) return;
+    void save({ ...project, absentWorkerIds: next }).then((outcome) => {
+      setAbsenceNote(outcome.ok ? null : t('The absentee list was not saved to the server. It stays on this screen only.'));
+    });
+  };
+  const result = useMemo(() => (project ? absencePlan(project, absent) : null), [project, absent]);
+  const mix = useMemo(() => (project ? evaluateProject(project).mix : null), [project]);
+
+  if (state.status === 'loading') {
+    return <div className="flex min-h-screen items-center justify-center bg-slate-950"><Spinner label={t('Loading')} /></div>;
+  }
+  if (!project || !result) {
+    return (
+      <div className="mx-auto max-w-lg space-y-3 p-6">
+        <Banner tone="danger">{t('The server could not be reached. Your work stays on this screen; do not close the tab.')}</Banner>
+        <button type="button" className={buttonClass} onClick={() => void load()}>{t('Retry')}</button>
+      </div>
+    );
+  }
+
+  const workers = project.workers ?? [];
+  const { plan, planUnitsPerShift, nowUnitsPerShift, lostUnits, recoveryMinutes, metrics } = result;
+  const unknownStations = plan.after.unknownStations;
+  const uncovered = plan.changes.flatMap((change) => change.uncovered.map((entry) => ({ ...entry, stationCode: change.stationCode })));
+
+  const rows: SheetRow[] = plan.after.stations.map((station) => ({
+    code: station.code,
+    name: station.name,
+    workers: station.workers.map((person) => ({
+      name: person.name,
+      level: person.levelName ?? t('Unknown'),
+      factor: person.factor,
+    })),
+    stageTime: station.effectiveCycle,
+    perHour: station.throughputPerHour,
+  }));
+
+  const tone = plan.status === 'ok' || plan.status === 'nobody_absent' ? 'ok'
+    : plan.status === 'over_takt' || plan.status === 'needs_decision' ? 'warn' : 'danger';
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      <header className="border-b border-slate-800 bg-slate-900/50">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 px-4 py-3">
+          <div>
+            <div className="text-lg font-bold">{project.name}</div>
+            <div className="text-xs text-slate-400">
+              {new Date().toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' })}
+              {state.offline && <> · {t('Showing the last plan saved on this device')} ({state.cachedAt ? new Date(state.cachedAt).toLocaleTimeString() : '—'})</>}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <LanguageToggle />
+            <button type="button" className={ghostButtonClass} onClick={() => navigate('/projects')}>{t('All lines')}</button>
+            <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/studio`)}>{t('Open project')}</button>
+            <button type="button" className={ghostButtonClass} onClick={onSignOut}>{t('Sign out')}</button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl space-y-5 px-4 py-5">
+        {workers.length === 0 && (
+          <Banner tone="warn" title={t('No workers recorded yet. Add the people on the line, then record their level at each stage.')}>
+            <button type="button" className={buttonClass} onClick={() => navigate(`/p/${projectId}/studio`)}>{t('Add the team')}</button>
+          </Banner>
+        )}
+
+        <section className="space-y-2">
+          <h1 className="text-base font-semibold">{t('Who is not on the line today?')}</h1>
+          <p className="text-xs text-slate-400">{t('Everyone is present by default. Tap only the absentees.')}</p>
+          <p className="text-xs text-slate-500">
+            {t('The absentee list is saved with the shift and printed on the shift sheet.')}
+          </p>
+          {absenceNote && <Banner tone="warn">{absenceNote}</Banner>}
+          <div className="flex flex-wrap gap-2">
+            {workers.map((worker) => {
+              const isAbsent = absent.includes(worker.id);
+              return (
+                <button
+                  key={worker.id}
+                  type="button"
+                  aria-pressed={isAbsent}
+                  onClick={() => toggleAbsent(worker.id)}
+                  className={`min-h-11 rounded-full border px-4 py-2 text-base transition ${
+                    isAbsent ? 'border-rose-500 bg-rose-500/20 text-rose-100' : 'border-slate-700 text-slate-200 active:border-slate-500'
+                  }`}
+                >
+                  {worker.name}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        <Banner tone={tone as 'ok' | 'warn' | 'danger'}>
+          <p className="text-lg leading-relaxed">{absenceSentence(plan, t)}</p>
+        </Banner>
+
+        {mix && (
+          <Banner tone={metrics.taktTimeSeconds > 0 && mix.peakWeightedSeconds > metrics.taktTimeSeconds ? 'danger' : 'ok'}>
+            <p className="text-sm leading-relaxed">
+              {t('Across the part numbers: weighted average {weighted}s, peak station {peak} at {peakLoad}s.', {
+                weighted: formatNumber(mix.weightedCycle, 1),
+                peak: mix.peakStationCode ?? '—',
+                peakLoad: formatNumber(mix.peakWeightedSeconds, 1),
+              })}
+              {metrics.taktTimeSeconds > 0 && mix.peakWeightedSeconds > metrics.taktTimeSeconds
+                ? ` ${t('That peak is over the takt of {takt}s.', { takt: formatNumber(metrics.taktTimeSeconds, 1) })}`
+                : ''}
+            </p>
+          </Banner>
+        )}
+
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            { label: t('Planned output per shift'), value: planUnitsPerShift === null ? '—' : Math.floor(planUnitsPerShift) },
+            { label: t('Output now per shift'), value: nowUnitsPerShift === null ? '—' : Math.floor(nowUnitsPerShift) },
+            { label: t('Units lost'), value: lostUnits === null ? '—' : Math.floor(lostUnits) },
+            { label: t('Minutes to recover the plan'), value: recoveryMinutes === null ? '—' : Math.ceil(recoveryMinutes) },
+          ].map((card) => (
+            <div key={card.label} className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+              <div className="text-xs text-slate-400">{card.label}</div>
+              <div className="text-2xl font-bold tabular-nums">{card.value}</div>
+            </div>
+          ))}
+        </section>
+
+        {(uncovered.length > 0 || plan.decisions.length > 0 || unknownStations.length > 0) && (
+          <section className="space-y-2">
+            <h2 className="text-base font-semibold">{t('Skills gaps')}</h2>
+            {uncovered.map((entry) => (
+              <Banner key={entry.id} tone="danger">
+                {t('No replacement for {name}.', { name: entry.name })}{' '}
+                {entry.minLevel?.levelName
+                  ? t('The slowest level that still meets takt here is {level}.', { level: entry.minLevel.levelName })
+                  : t('No recorded level is fast enough for this stage at the current takt.')}
+              </Banner>
+            ))}
+            {plan.decisions.map((decision) => (
+              <Banner key={decision.stationId} tone="warn">
+                {t('{station}: {name} is free but has no recorded level here. Record the level in the workers tab; the engine will not guess it.', {
+                  station: decision.stationCode,
+                  name: decision.candidates.map((candidate) => candidate.name).join('، '),
+                })}
+              </Banner>
+            ))}
+            {unknownStations.map((station) => (
+              <Banner key={station.stationId} tone="warn">
+                {t('{station}: the level of {name} is not recorded, so this stage has no time.', {
+                  station: station.code,
+                  name: station.workers.map((worker) => worker.name).join('، '),
+                })}
+              </Banner>
+            ))}
+          </section>
+        )}
+
+        <section className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold">{t('Who stands where')}</h2>
+            <button type="button" className={ghostButtonClass} onClick={() => setShowSheet((open) => !open)}>
+              {showSheet ? t('Close') : t('Shift sheet')}
+            </button>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-800">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-900/70 text-xs text-slate-400">
+                <tr>
+                  <th className="px-3 py-2 text-start">{t('Station')}</th>
+                  <th className="px-3 py-2 text-start">{t('Workers')}</th>
+                  <th className="px-3 py-2 text-start">{t('Stage time')}</th>
+                  <th className="px-3 py-2 text-start">{t('Output per hour')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {plan.after.stations.map((station) => (
+                  <tr key={station.stationId} className="border-t border-slate-800">
+                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{station.code}</td>
+                    <td className="px-3 py-2">
+                      {station.workers.length === 0
+                        ? <span className="text-rose-300">{t('Nobody')}</span>
+                        : station.workers.map((person) => (
+                          <span key={person.id} className={person.factor === null ? 'text-amber-300' : ''}>
+                            {person.name}{person.levelName ? ` (${person.levelName})` : ` (${t('Unknown')})`}{' '}
+                          </span>
+                        ))}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums">{station.effectiveCycle === null ? '—' : `${formatNumber(station.effectiveCycle, 1)}s`}</td>
+                    <td className="px-3 py-2 tabular-nums">{station.throughputPerHour === null ? '—' : formatNumber(station.throughputPerHour, 0)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-slate-500">
+            {t('Customer takt')}: {metrics.taktTimeSeconds > 0 ? `${formatNumber(metrics.taktTimeSeconds, 1)}s` : '—'}
+            {' · '}
+            {t('The station order is respected: no element is placed before one of its prerequisites.')}
+          </p>
+        </section>
+
+        {showSheet && (
+          <section className="space-y-2">
+            <div className="flex gap-2">
+              <button type="button" className={buttonClass} onClick={() => window.print()}>{t('Print')}</button>
+              <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/report`)}>{t('Shift report')}</button>
+            </div>
+            <ShiftSheet
+              project={project}
+              rows={rows}
+              takt={metrics.taktTimeSeconds > 0 ? metrics.taktTimeSeconds : null}
+              outputPerShift={nowUnitsPerShift}
+              note={state.offline ? t('Showing the last plan saved on this device') : undefined}
+            />
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
