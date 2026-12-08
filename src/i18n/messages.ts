@@ -7,6 +7,16 @@
  * عنق الزجاجة, وقت قياسي, بدل, محطة, وردية, فاقد.
  */
 export const ar: Record<string, string> = {
+  // ---- sharing
+  'Share with somebody outside this factory': 'شارك الخط مع حد بره المصنع',
+  'Share': 'شارك',
+  'Can read': 'يقدر يقرا',
+  'Can edit': 'يقدر يعدّل',
+  'Not shared with anyone.': 'مش متشارك مع حد.',
+  'Stop sharing': 'أوقف المشاركة',
+  'No account with that address yet.': 'مفيش حساب بالبريد ده لسه.',
+  'That person already works in this factory.': 'الشخص ده شغال في المصنع بالفعل.',
+  'Only the factory that owns this line can share it.': 'المصنع اللي يملك الخط هو بس اللي يشاركه.',
   // ---- administration
   'Factories': 'المصانع',
   'Factory': 'المصنع',

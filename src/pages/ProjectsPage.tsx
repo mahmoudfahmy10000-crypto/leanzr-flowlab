@@ -7,6 +7,72 @@ import { lastProject, rememberProject } from '../utils/last-project.ts';
 import { navigate } from '../router.ts';
 import { emptyProject, starterProject } from '../utils/project-defaults.ts';
 
+
+function SharePanel({ projectId, onError }: { projectId: string; onError: (message: string) => void }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [shares, setShares] = useState<{ user_id: string; name: string; email: string; access: string }[]>([]);
+  const [email, setEmail] = useState('');
+  const [access, setAccess] = useState<'read' | 'write'>('read');
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    try { setShares(await api.shares(projectId)); }
+    catch { /* the panel simply stays empty */ }
+  };
+
+  const add = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    try { await api.share(projectId, email.trim(), access); setEmail(''); await load(); }
+    catch (problem) {
+      const known: Record<string, string> = {
+        user_not_found: t('No account with that address yet.'),
+        already_in_factory: t('That person already works in this factory.'),
+        not_your_project: t('Only the factory that owns this line can share it.'),
+      };
+      onError(problem instanceof ApiRequestError ? (known[problem.code] ?? problem.code) : t('Something went wrong. Nothing was saved.'));
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="mt-2 text-xs">
+      <button
+        type="button"
+        className="text-slate-400 underline hover:text-cyan-300"
+        onClick={async () => { const next = !open; setOpen(next); if (next) await load(); }}
+      >
+        {t('Share with somebody outside this factory')}
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2 rounded-lg border border-slate-800 p-2">
+          <form onSubmit={add} className="flex flex-wrap items-center gap-2">
+            <input className="rounded border border-slate-700 bg-slate-900 px-2 py-1" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder={t('Email')} required />
+            <select className="rounded border border-slate-700 bg-slate-900 px-2 py-1" value={access} onChange={(event) => setAccess(event.target.value as 'read' | 'write')}>
+              <option value="read">{t('Can read')}</option>
+              <option value="write">{t('Can edit')}</option>
+            </select>
+            <button type="submit" className="text-cyan-300 underline" disabled={busy}>{t('Share')}</button>
+          </form>
+          {shares.length === 0 && <div className="text-slate-500">{t('Not shared with anyone.')}</div>}
+          {shares.map((share) => (
+            <div key={share.user_id} className="flex items-center justify-between gap-2">
+              <span>{share.name} <span className="text-slate-500">{share.email}</span> · {share.access === 'write' ? t('Can edit') : t('Can read')}</span>
+              <button
+                type="button"
+                className="text-rose-300 underline"
+                onClick={async () => { try { await api.unshare(projectId, share.user_id); await load(); } catch { onError(t('Something went wrong. Nothing was saved.')); } }}
+              >
+                {t('Stop sharing')}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
   user: SessionUser;
   org: OrgInfo | null;
@@ -163,6 +229,9 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
                   </div>
                   <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${project.id}`)}>{t('Open')}</button>
                 </div>
+                {(org?.role === 'owner' || org?.role === 'engineer') && !project.shared && (
+                  <SharePanel projectId={project.id} onError={setError} />
+                )}
                 <div className="mt-3 flex gap-2 text-xs">
                   <button
                     type="button"

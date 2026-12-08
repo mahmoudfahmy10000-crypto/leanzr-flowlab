@@ -127,3 +127,17 @@ CREATE INDEX IF NOT EXISTS memberships_org_idx ON memberships (org_id, created_a
 INSERT INTO memberships (id, user_id, org_id, role)
 SELECT 'mem_' || u.id, u.id, u.org_id, u.role FROM users u
 WHERE NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.org_id = u.org_id);
+
+-- A line shared with somebody outside its factory. org_id is the factory that owns the line, so a
+-- shared read is still a tenanted read: the row says which organisation the data belongs to.
+CREATE TABLE IF NOT EXISTS project_shares (
+  id text PRIMARY KEY,
+  project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  org_id text NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  access text NOT NULL CHECK (access IN ('read', 'write')),
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (project_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS project_shares_user_idx ON project_shares (user_id);

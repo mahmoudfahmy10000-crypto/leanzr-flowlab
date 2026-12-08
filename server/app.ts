@@ -252,6 +252,21 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   // ---------------------------------------------------------------- projects
   const projectRow = 'id, name, part_number, plant_location, data, revision, archived, created_by, updated_by, updated_at';
 
+  /**
+   * A line this person may open, and what they may do with it: one from their own factory, or one
+   * shared with them from another. Every cross-factory read goes through here and carries the
+   * owning organisation with it, so the tenant scope is never guessed.
+   */
+  const projectFor = async (session: Session, id: string) => {
+    const own = (await scoped<Record<string, unknown>>(session.orgId, `SELECT ${projectRow} FROM projects WHERE org_id = $1 AND id = $2`, [id])).rows[0];
+    if (own) return { row: own, access: (canWrite(session.role) ? 'write' : 'read') as 'read' | 'write', ownerOrg: session.orgId, shared: false };
+    const share = (await db.query<{ org_id: string; access: 'read' | 'write' }>(
+      'SELECT org_id, access FROM project_shares WHERE project_id = $1 AND user_id = $2', [id, session.userId])).rows[0];
+    if (!share) return null;
+    const row = (await scoped<Record<string, unknown>>(share.org_id, `SELECT ${projectRow} FROM projects WHERE org_id = $1 AND id = $2`, [id])).rows[0];
+    return row ? { row, access: share.access, ownerOrg: share.org_id, shared: true } : null;
+  };
+
   app.get('/api/projects', async (request, reply) => {
     const session = await requireSession(request, reply);
     if (!session) return;
@@ -259,7 +274,18 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     // What this person may do with each line, decided by the server: a viewer's screen must not
     // have to guess, and must not guess "write".
     const access = canWrite(session.role) ? 'write' : 'read';
-    return { projects: rows.rows.map((row) => ({ ...row, access })) };
+    // Lines from other factories that were shared with this person, marked as shared so the
+    // screen can say where they came from.
+    const shared = await db.query<Record<string, unknown>>(
+      `SELECT ${projectRow.split(', ').map((column) => `p.${column}`).join(', ')}, s.access
+       FROM project_shares s JOIN projects p ON p.id = s.project_id
+       WHERE s.user_id = $1 AND p.archived = false ORDER BY p.updated_at DESC`, [session.userId]);
+    return {
+      projects: [
+        ...rows.rows.map((row) => ({ ...row, access, shared: false })),
+        ...shared.rows.map((row) => ({ ...row, shared: true })),
+      ],
+    };
   });
 
   app.post('/api/projects', async (request, reply) => {
@@ -289,9 +315,9 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const session = await requireSession(request, reply);
     if (!session) return;
     const { id } = request.params as { id: string };
-    const row = (await scoped(session.orgId, `SELECT ${projectRow} FROM projects WHERE org_id = $1 AND id = $2`, [id])).rows[0];
-    if (!row) return reply.code(404).send({ error: 'not_found' });
-    return { project: { ...row, access: canWrite(session.role) ? 'write' : 'read' } };
+    const project = await projectFor(session, id);
+    if (!project) return reply.code(404).send({ error: 'not_found' });
+    return { project: { ...project.row, access: project.access, shared: project.shared } };
   });
 
   app.put('/api/projects/:id', async (request, reply) => {
@@ -300,8 +326,14 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const { id } = request.params as { id: string };
     const body = request.body as { data?: unknown; revision?: number; note?: string; name?: string };
     if (!Number.isInteger(body.revision)) return reply.code(400).send({ error: 'revision_required' });
+    const project = await projectFor(session, id);
+    if (!project) return reply.code(404).send({ error: 'not_found' });
+    if (project.access !== 'write') return reply.code(403).send({ error: 'read_only_role', role: session.role });
+    // A shared write still belongs to the factory that owns the line: that is the organisation the
+    // row is written under, whatever factory the writer came from.
+    const ownerOrg = project.ownerOrg;
     const data = projectData(body.data);
-    const updated = await scoped(session.orgId,
+    const updated = await scoped(ownerOrg,
       `UPDATE projects SET data = $2, name = COALESCE($3, name), revision = revision + 1, updated_by = $4, updated_at = now()
        WHERE org_id = $1 AND id = $5 AND revision = $6 AND archived = false RETURNING ${projectRow}`,
       [JSON.stringify(data), body.name ?? null, session.userId, id, body.revision]);
@@ -311,7 +343,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       return reply.code(409).send({ error: 'revision_conflict', current });
     }
     const saved = updated.rows[0] as { revision: number; data: unknown };
-    await scoped(session.orgId,
+    await scoped(ownerOrg,
       'INSERT INTO project_revisions (org_id, id, project_id, revision, data, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [newId('rev'), id, saved.revision, JSON.stringify(saved.data), body.note ?? null, session.userId]);
     return { project: saved };
@@ -351,6 +383,55 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       'INSERT INTO project_revisions (org_id, id, project_id, revision, data, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [newId('rev'), id, saved.revision, JSON.stringify(saved.data), `restored from revision ${body.revision}`, session.userId]);
     return { project: { revision: saved.revision }, data: saved.data };
+  });
+
+  /** Sharing hands one line to a person in another factory. It never widens the factory itself. */
+  app.post('/api/projects/:id/share', async (request, reply) => {
+    const session = await requireWriter(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const body = request.body as { email?: string; access?: string };
+    const access = body.access === 'write' ? 'write' : body.access === 'read' ? 'read' : null;
+    const email = String(body.email ?? '').trim().toLowerCase();
+    if (!access || !email) return reply.code(400).send({ error: 'invalid_share' });
+    const project = await projectFor(session, id);
+    if (!project) return reply.code(404).send({ error: 'not_found' });
+    if (project.ownerOrg !== session.orgId || project.access !== 'write') return reply.code(403).send({ error: 'not_your_project' });
+
+    const target = (await db.query<{ id: string }>('SELECT id FROM users WHERE lower(email) = $1 AND disabled_at IS NULL', [email])).rows[0];
+    if (!target) return reply.code(404).send({ error: 'user_not_found' });
+    const member = (await db.query('SELECT id FROM memberships WHERE user_id = $1 AND org_id = $2', [target.id, session.orgId])).rows[0];
+    if (member) return reply.code(400).send({ error: 'already_in_factory' });
+
+    await db.query(
+      `INSERT INTO project_shares (id, project_id, org_id, user_id, access, created_by) VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (project_id, user_id) DO UPDATE SET access = EXCLUDED.access`,
+      [newId('shr'), id, session.orgId, target.id, access, session.userId]);
+    return reply.code(201).send({ shared: { userId: target.id, email, access } });
+  });
+
+  app.get('/api/projects/:id/shares', async (request, reply) => {
+    const session = await requireWriter(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const project = await projectFor(session, id);
+    if (!project || project.ownerOrg !== session.orgId) return reply.code(404).send({ error: 'not_found' });
+    const shares = (await db.query(
+      `SELECT s.user_id, u.name, u.email, s.access FROM project_shares s JOIN users u ON u.id = s.user_id
+       WHERE s.project_id = $1 ORDER BY s.created_at`, [id])).rows;
+    return { shares };
+  });
+
+  app.delete('/api/projects/:id/share/:userId', async (request, reply) => {
+    const session = await requireWriter(request, reply);
+    if (!session) return;
+    const { id, userId } = request.params as { id: string; userId: string };
+    const project = await projectFor(session, id);
+    if (!project) return reply.code(404).send({ error: 'not_found' });
+    if (project.ownerOrg !== session.orgId || project.access !== 'write') return reply.code(403).send({ error: 'not_your_project' });
+    const removed = await db.query('DELETE FROM project_shares WHERE project_id = $1 AND user_id = $2 RETURNING id', [id, userId]);
+    if (!removed.rows.length) return reply.code(404).send({ error: 'not_shared' });
+    return { ok: true };
   });
 
   app.get('/api/projects/:id/revisions', async (request, reply) => {

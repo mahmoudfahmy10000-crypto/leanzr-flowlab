@@ -105,6 +105,9 @@ export const demoApi = {
   transferOwnership: () => delay({ ownerId: '', previousOwnerId: '' }),
   renameOrg: (name: string) => delay({ id: ORG.id, name }),
   factories: () => delay([{ id: ORG.id, name: ORG.name, role: ORG.role }]),
+  share: () => delay({ shared: { userId: '', email: '', access: 'read' } }),
+  unshare: () => delay({ ok: true }),
+  shares: () => delay([]),
   adminOrgs: () => delay([]),
   adminOrg: () => delay({ org: { id: ORG.id, name: ORG.name, plan: 'pro', subscription_status: 'active', created_at: new Date().toISOString() }, members: [], projects: [] }),
   switchOrg: () => delay({ ok: true, orgId: ORG.id, role: ORG.role }),
@@ -195,9 +198,6 @@ export const demoApi = {
     save(state);
     return delay({ project: { revision: project.meta.revision }, data: project.data });
   },
-  share: () => delay({ ok: true }),
-  unshare: () => delay({ ok: true }),
-
   studies: (projectId: string) => delay({ studies: load().studies.filter((study) => study.projectId === projectId) }),
   createStudy: (projectId: string, name: string) => {
     const state = load();

@@ -231,8 +231,13 @@ export const realApi = {
     const result = await post<{ project: { revision: number }; data: unknown }>(`/api/projects/${id}/restore`, { revision });
     return { project: { revision: result.project.revision }, data: result.data };
   },
-  share: async () => { throw new RequestError(501, 'not_implemented', 'not_implemented', null); },
-  unshare: async () => { throw new RequestError(501, 'not_implemented', 'not_implemented', null); },
+  /** Hand one line to somebody outside this factory. It never widens the factory itself. */
+  share: (projectId: string, email: string, access: 'read' | 'write') =>
+    post<{ shared: { userId: string; email: string; access: string } }>(`/api/projects/${projectId}/share`, { email, access }),
+  unshare: (projectId: string, userId: string) =>
+    request<{ ok: boolean }>(`/api/projects/${projectId}/share/${userId}`, { method: 'DELETE' }),
+  shares: async (projectId: string) =>
+    (await request<{ shares: { user_id: string; name: string; email: string; access: string }[] }>(`/api/projects/${projectId}/shares`)).shares,
 
   studies: async (projectId: string) => {
     const result = await request<{ studies: { id: string; name: string; notes: string | null; status: string; elements: StudyElementPayload[]; updated_at: string }[] }>(`/api/projects/${projectId}/studies`);
