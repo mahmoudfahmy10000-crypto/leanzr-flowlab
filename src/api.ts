@@ -127,6 +127,11 @@ export const realApi = {
   logout: () => post<{ ok: boolean }>('/api/auth/logout'),
   changePassword: (currentPassword: string, newPassword: string) =>
     post<{ ok: boolean }>('/api/auth/change-password', { currentPassword, newPassword }),
+  /** Sends a reset link. The server answers 503 when it has no way to send mail. */
+  forgotPassword: (email: string) => post<{ ok: boolean }>('/api/auth/forgot-password', { email }),
+  resetPassword: (token: string, password: string) => post<{ ok: boolean }>('/api/auth/reset-password', { token, password }),
+  verifyEmail: (token: string) => post<{ ok: boolean }>('/api/auth/verify-email', { token }),
+  resendVerification: () => post<{ ok: boolean; alreadyVerified?: boolean }>('/api/auth/resend-verification'),
 
   /** What this factory is paying for, how much of it it uses, and whether it can pay at all. */
   billing: () => request<BillingState>('/api/billing'),

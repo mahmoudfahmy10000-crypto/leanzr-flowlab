@@ -93,6 +93,10 @@ export const demoApi = {
   login: () => delay({ user: USER, org: ORG }),
   register: () => delay({ user: USER, org: ORG }),
   logout: () => delay({ ok: true }),
+  forgotPassword: () => delay({ ok: true }),
+  resetPassword: () => delay({ ok: true }),
+  verifyEmail: () => delay({ ok: true }),
+  resendVerification: () => delay({ ok: true, alreadyVerified: true }),
   // The single-user build has no server and no subscription: the screen says so rather than
   // offering a button that cannot charge anyone.
   billing: () => delay({

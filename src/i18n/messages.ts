@@ -7,6 +7,23 @@
  * عنق الزجاجة, وقت قياسي, بدل, محطة, وردية, فاقد.
  */
 export const ar: Record<string, string> = {
+  'Reset your password': 'استعادة كلمة السر',
+  'Send the link': 'ابعت الرابط',
+  // ---- passwords and email
+  'Forgot your password?': 'نسيت كلمة السر؟',
+  'Enter your email and we will send a link to set a new password.': 'اكتب بريدك وإحنا نبعتلك رابط تعيّن بيه كلمة سر جديدة.',
+  'If that address has an account, a reset link is on its way.': 'لو البريد ده ليه حساب، رابط إعادة التعيين في الطريق.',
+  'This installation cannot send email yet, so a reset link cannot be delivered. Ask the factory owner to set the mail settings.': 'النسخة دي لسه مش بتبعت إيميل، فالرابط مش هيتسلم. اطلب من صاحب المصنع يظبط إعدادات البريد.',
+  'That link has expired or was already used. Ask for a new one.': 'الرابط ده انتهت صلاحيته أو اتستخدم قبل كده. اطلب رابط جديد.',
+  'Set a new password': 'عيّن كلمة سر جديدة',
+  'Repeat the new password': 'أعد كتابة كلمة السر الجديدة',
+  'The two passwords are not the same.': 'كلمتين السر مش زي بعض.',
+  'Set the password': 'احفظ كلمة السر',
+  'Your password is set. You can sign in now.': 'كلمة السر اتظبطت. تقدر تدخل دلوقتي.',
+  'This link is missing its code. Ask for a new one.': 'الرابط ناقص الكود. اطلب رابط جديد.',
+  'Confirm your email': 'تأكيد البريد',
+  'Your email is confirmed.': 'بريدك اتأكد.',
+  'Continue': 'متابعة',
   'Subscription': 'الاشتراك',
   'Back to projects': 'رجوع للمشاريع',
   'Current plan': 'الخطة الحالية',

@@ -11,10 +11,11 @@ import {
 } from './billing.ts';
 import fastifyStatic from '@fastify/static';
 import rateLimit from '@fastify/rate-limit';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createDb, migrate, newId, tenantQuery, type Db } from './db/index.ts';
 import { PayloadError, crossOriginWrite, projectData, studyElements } from './http.ts';
 import { AccountError, accounts } from './accounts.ts';
+import { MailError, smtpMailer, type Mailer } from './mail.ts';
 import {
   COOKIE, canAdminister, canWrite, clearSessionCookie, hashPassword, issueToken, planLimits,
   sessionOf, setSessionCookie, verifyPassword, type Role, type Session,
@@ -30,6 +31,8 @@ export interface AppOptions {
   stripeSecretKey?: string;
   stripePrices?: Partial<Record<PlanId, string>>;
   billingGateway?: BillingGateway;
+  mailer?: Mailer;
+  appUrl?: string;
   trialDays?: number;
   siteDir?: string;
   logger?: boolean;
@@ -68,6 +71,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     if (error instanceof PayloadError) return reply.code(400).send({ error: error.code });
     if (error instanceof AccountError) return reply.code(error.status).send({ error: error.code });
     if (error instanceof BillingError) return reply.code(error.status).send({ error: error.code });
+    if (error instanceof MailError) return reply.code(error.status).send({ error: error.code });
     const status = (error as { statusCode?: number }).statusCode;
     if (status && status >= 400 && status < 500) {
       return reply.code(status).send({ error: (error as { code?: string }).code ?? (error as Error).message });
@@ -390,6 +394,89 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const current = await scoped(session.orgId, 'SELECT id, project_id, name, notes, status, elements, revision, updated_at FROM time_studies WHERE org_id = $1 AND id = $2', [id]);
     if (!current.rows.length) return reply.code(404).send({ error: 'not_found' });
     return reply.code(409).send({ error: 'revision_conflict', current: current.rows[0] });
+  });
+
+  // ---------------------------------------------------------------- passwords and mail
+  const mailer = options.mailer ?? smtpMailer();
+  const appUrl = (options.appUrl ?? process.env.APP_URL ?? '').replace(/\/$/, '');
+  const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
+  const linkTo = (path: string) => `${appUrl || 'http://localhost:8787'}/#${path}`;
+
+  /** A single-use token, stored only as a hash: a copy of the table is not a set of live links. */
+  const mintToken = async (userId: string, kind: 'reset' | 'verify', minutes: number) => {
+    const token = randomBytes(32).toString('base64url');
+    await db.query(
+      'INSERT INTO email_tokens (id, user_id, kind, token_hash, expires_at) VALUES ($1,$2,$3,$4, now() + make_interval(mins => $5::int))',
+      [newId('tok'), userId, kind, hashToken(token), minutes],
+    );
+    return token;
+  };
+
+  const spendToken = async (token: string, kind: 'reset' | 'verify') => {
+    if (!token) return null;
+    const row = (await db.query<{ id: string; user_id: string }>(
+      `UPDATE email_tokens SET used_at = now()
+       WHERE token_hash = $1 AND kind = $2 AND used_at IS NULL AND expires_at > now()
+       RETURNING id, user_id`, [hashToken(token), kind])).rows[0];
+    return row ?? null;
+  };
+
+  /**
+   * Asks for a reset link. The reply never says whether the address exists, but it does say when
+   * this installation cannot send mail at all, because a silent success would leave the person
+   * waiting for a message that was never going to arrive.
+   */
+  app.post('/api/auth/forgot-password', { config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    if (!mailer.configured) return reply.code(503).send({ error: 'mail_not_configured' });
+    const body = request.body as { email?: string };
+    const email = String(body.email ?? '').trim().toLowerCase();
+    if (!email) return reply.code(400).send({ error: 'email_invalid' });
+    const user = (await db.query<{ id: string; name: string }>(
+      'SELECT id, name FROM users WHERE lower(email) = $1 AND disabled_at IS NULL', [email])).rows[0];
+    if (user) {
+      const token = await mintToken(user.id, 'reset', 30);
+      await mailer.send({
+        to: email,
+        subject: 'LEANZR FlowLab: إعادة تعيين كلمة السر',
+        text: `${user.name},\n\nلإعادة تعيين كلمة السر افتح الرابط (صالح 30 دقيقة):\n${linkTo(`/reset?token=${token}`)}\n\nلو ما طلبتش ده، تجاهل الرسالة.\n\nTo reset your password open the link above (valid for 30 minutes). If you did not ask for this, ignore this message.`,
+      });
+    }
+    return reply.code(202).send({ ok: true });
+  });
+
+  app.post('/api/auth/reset-password', { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const body = request.body as { token?: string; password?: string };
+    if ((body.password ?? '').length < 8) return reply.code(400).send({ error: 'password_too_short' });
+    const spent = await spendToken(String(body.token ?? ''), 'reset');
+    if (!spent) return reply.code(400).send({ error: 'token_invalid' });
+    await db.query(
+      'UPDATE users SET password_hash = $1, must_change_password = false, token_version = token_version + 1 WHERE id = $2',
+      [await hashPassword(String(body.password)), spent.user_id],
+    );
+    return { ok: true };
+  });
+
+  app.post('/api/auth/verify-email', { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const body = request.body as { token?: string };
+    const spent = await spendToken(String(body.token ?? ''), 'verify');
+    if (!spent) return reply.code(400).send({ error: 'token_invalid' });
+    await db.query('UPDATE users SET email_verified_at = now() WHERE id = $1', [spent.user_id]);
+    return { ok: true };
+  });
+
+  app.post('/api/auth/resend-verification', { config: { rateLimit: { max: 3, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    const session = await requireSession(request, reply, { allowPendingChange: true });
+    if (!session) return;
+    if (!mailer.configured) return reply.code(503).send({ error: 'mail_not_configured' });
+    const row = (await db.query<{ email_verified_at: string | null }>('SELECT email_verified_at FROM users WHERE id = $1', [session.userId])).rows[0];
+    if (row?.email_verified_at) return { ok: true, alreadyVerified: true };
+    const token = await mintToken(session.userId, 'verify', 7 * 24 * 60);
+    await mailer.send({
+      to: session.email,
+      subject: 'LEANZR FlowLab: تأكيد البريد',
+      text: `افتح الرابط لتأكيد بريدك (صالح 7 أيام):\n${linkTo(`/verify?token=${token}`)}\n\nOpen the link above to confirm your address (valid for 7 days).`,
+    });
+    return { ok: true };
   });
 
   // ---------------------------------------------------------------- billing

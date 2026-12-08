@@ -2,6 +2,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { claimStorageFor, releaseStorage } from './utils/account-storage.ts';
 import { BillingPage } from './pages/BillingPage.tsx';
+import { ResetPasswordPage } from './pages/ResetPasswordPage.tsx';
+import { VerifyEmailPage } from './pages/VerifyEmailPage.tsx';
 import { api, type OrgInfo, type SessionUser } from './api.ts';
 import { I18nProvider } from './i18n/index.tsx';
 import { navigate, useRoute } from './router.ts';
@@ -56,6 +58,10 @@ function AppInner() {
   if (session.status === 'loading') {
     return <div className="flex min-h-screen items-center justify-center bg-slate-950"><Spinner /></div>;
   }
+
+  // Links from email have to open before anyone is signed in.
+  if (route.segments[0] === 'reset') return <ResetPasswordPage />;
+  if (route.segments[0] === 'verify') return <VerifyEmailPage />;
 
   if (!session.user) {
     return (

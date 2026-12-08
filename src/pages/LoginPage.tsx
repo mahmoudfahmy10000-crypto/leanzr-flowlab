@@ -5,19 +5,25 @@ import { Banner, buttonClass, Field, inputClass, LanguageToggle } from '../compo
 
 export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser, org: OrgInfo | null) => void }) {
   const { t } = useI18n();
-  const [mode, setMode] = useState<'signin' | 'register'>('signin');
+  const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [orgName, setOrgName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError(null);
     setBusy(true);
     try {
+      if (mode === 'forgot') {
+        await api.forgotPassword(email.trim());
+        setNotice(t('If that address has an account, a reset link is on its way.'));
+        return;
+      }
       const result = mode === 'signin'
         ? await api.login(email.trim(), password)
         : await api.register({ email: email.trim(), name: name.trim(), password, orgName: orgName.trim() });
@@ -31,6 +37,8 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser, org:
           name_too_short: t('Enter your name and the factory name.'),
           too_many_attempts: t('Too many attempts. Wait a few minutes.'),
           invalid_email: t('Enter a valid email address.'),
+          mail_not_configured: t('This installation cannot send email yet, so a reset link cannot be delivered. Ask the factory owner to set the mail settings.'),
+          token_invalid: t('That link has expired or was already used. Ask for a new one.'),
           network_unreachable: t('The server could not be reached. Check that it is running, then try again.'),
           credentials_invalid: t('Wrong email or password.'),
           email_taken: t('That email already has an account. Sign in instead.'),
@@ -56,12 +64,15 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser, org:
         </div>
         <form onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
           <h1 className="text-lg font-semibold">
-            {mode === 'signin' ? t('Sign in to your factory workspace') : t('Create the factory account')}
+            {mode === 'signin' ? t('Sign in to your factory workspace') : mode === 'register' ? t('Create the factory account') : t('Reset your password')}
           </h1>
           {mode === 'register' && (
             <p className="text-xs text-slate-400">
               {t('First account in a factory is the owner: it can add the rest of the team.')}
             </p>
+          )}
+          {mode === 'forgot' && (
+            <p className="text-xs text-slate-400">{t('Enter your email and we will send a link to set a new password.')}</p>
           )}
           {mode === 'register' && (
             <>
@@ -76,7 +87,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser, org:
           <Field label={t('Email')}>
             <input className={inputClass} type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" />
           </Field>
-          <Field label={t('Password')}>
+          {mode !== 'forgot' && <Field label={t('Password')}>
             <input
               className={inputClass}
               type="password"
@@ -86,15 +97,21 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser, org:
               minLength={8}
               autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
             />
-          </Field>
+          </Field>}
+          {notice && <Banner tone="ok">{notice}</Banner>}
           {error && <Banner tone="danger">{error}</Banner>}
           <button type="submit" className={buttonClass} disabled={busy}>
-            {busy ? t('Working') : mode === 'signin' ? t('Sign in') : t('Create account')}
+            {busy ? t('Working') : mode === 'signin' ? t('Sign in') : mode === 'register' ? t('Create account') : t('Send the link')}
           </button>
+          {mode === 'signin' && (
+            <button type="button" className="text-xs text-cyan-300 underline" onClick={() => { setMode('forgot'); setError(null); setNotice(null); }}>
+              {t('Forgot your password?')}
+            </button>
+          )}
           <button
             type="button"
             className="text-xs text-cyan-300 underline"
-            onClick={() => { setMode(mode === 'signin' ? 'register' : 'signin'); setError(null); }}
+            onClick={() => { setMode(mode === 'signin' ? 'register' : 'signin'); setError(null); setNotice(null); }}
           >
             {mode === 'signin' ? t('No account yet? Create the factory account') : t('Already have an account? Sign in')}
           </button>
