@@ -4,7 +4,7 @@
  * and these results back into HTTP, so the rules live in one place instead of inside handlers.
  */
 import { randomBytes } from 'node:crypto';
-import { newId, type Db } from './db/index.ts';
+import { newId, withOrgLock, type Db, type QueryFn } from './db/index.ts';
 import { hashPassword, planLimits, verifyPassword, type Role, type Session } from './auth.ts';
 import { validEmail } from './http.ts';
 
@@ -195,17 +195,25 @@ export function accounts(db: Db) {
       if (!validEmail(email) || !input.role || !name) throw new AccountError(400, 'invalid_invite');
 
       const org = await orgById(session.orgId);
-      const members = (await db.query<{ count: string }>(
-        'SELECT count(*)::text AS count FROM memberships WHERE org_id = $1 AND disabled_at IS NULL', [session.orgId])).rows[0];
       const plan = org?.plan ?? 'trial';
-      if (Number(members.count) >= planLimits(plan).members) throw new AccountError(402, 'plan_member_limit');
-
       const existing = await userByEmail(email);
+
+      // The count and the write happen with the factory's row locked, so two owners inviting at
+      // the same moment, one seat apart, cannot both find the seat free.
+      const roomForOneMore = async (q: QueryFn) => {
+        const members = (await q<{ count: string }>(
+          'SELECT count(*)::text AS count FROM memberships WHERE org_id = $1 AND disabled_at IS NULL', [session.orgId])).rows[0];
+        if (Number(members.count) >= planLimits(plan).members) throw new AccountError(402, 'plan_member_limit');
+      };
+
       if (existing) {
-        const already = (await db.query('SELECT id FROM memberships WHERE user_id = $1 AND org_id = $2', [existing.id, session.orgId])).rows;
-        if (already.length) throw new AccountError(409, 'already_member');
-        await db.query('INSERT INTO memberships (id, user_id, org_id, role) VALUES ($1,$2,$3,$4)',
-          [newId('mem'), existing.id, session.orgId, input.role]);
+        await withOrgLock(db, session.orgId, async (q) => {
+          await roomForOneMore(q);
+          const already = (await q('SELECT id FROM memberships WHERE user_id = $1 AND org_id = $2', [existing.id, session.orgId])).rows;
+          if (already.length) throw new AccountError(409, 'already_member');
+          await q('INSERT INTO memberships (id, user_id, org_id, role) VALUES ($1,$2,$3,$4)',
+            [newId('mem'), existing.id, session.orgId, input.role]);
+        });
         return {
           user: { id: existing.id, name: existing.name, email: existing.email, role: input.role, disabled: false },
           existingAccount: true as const,
@@ -215,11 +223,13 @@ export function accounts(db: Db) {
 
       const temporaryPassword = randomBytes(9).toString('base64url');
       const userId = newId('usr');
+      const passwordHash = await hashPassword(temporaryPassword);
       try {
-        await db.transaction(async (q) => {
+        await withOrgLock(db, session.orgId, async (q) => {
+          await roomForOneMore(q);
           await q(
             'INSERT INTO users (id, org_id, name, email, password_hash, role, locale, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7,true)',
-            [userId, session.orgId, name, email, await hashPassword(temporaryPassword), input.role, 'ar'],
+            [userId, session.orgId, name, email, passwordHash, input.role, 'ar'],
           );
           await q('INSERT INTO memberships (id, user_id, org_id, role) VALUES ($1,$2,$3,$4)',
             [newId('mem'), userId, session.orgId, input.role]);

@@ -12,7 +12,7 @@ import {
 import fastifyStatic from '@fastify/static';
 import rateLimit from '@fastify/rate-limit';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createDb, migrate, newId, tenantQuery, type Db } from './db/index.ts';
+import { createDb, migrate, newId, tenantQuery, withOrgLock, type Db } from './db/index.ts';
 import { PayloadError, crossOriginWrite, projectData, studyElements } from './http.ts';
 import { AccountError, accounts } from './accounts.ts';
 import { MailError, smtpMailer, type Mailer } from './mail.ts';
@@ -295,20 +295,28 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const name = (body.name ?? '').trim();
     if (!name) return reply.code(400).send({ error: 'name_required' });
     const org = (await db.query<{ plan: string }>('SELECT plan FROM organizations WHERE id = $1', [session.orgId])).rows[0];
-    const count = (await scoped<{ count: string }>(session.orgId, 'SELECT count(*)::text AS count FROM projects WHERE org_id = $1 AND archived = false')).rows[0];
-    if (Number(count.count) >= planLimits(org?.plan ?? 'trial').lines) {
-      return reply.code(402).send({ error: 'plan_line_limit', plan: org?.plan ?? 'trial', limit: planLimits(org?.plan ?? 'trial').lines });
-    }
+    const plan = org?.plan ?? 'trial';
     const data = projectData(body.data);
-    const id = newId('prj');
-    const inserted = await scoped(session.orgId,
-      `INSERT INTO projects (org_id, id, name, part_number, plant_location, data, revision, created_by, updated_by)
-       VALUES ($1,$2,$3,$4,$5,$6,1,$7,$7) RETURNING ${projectRow}`,
-      [id, name, body.partNumber ?? null, body.plantLocation ?? null, JSON.stringify(data), session.userId]);
-    await scoped(session.orgId,
-      'INSERT INTO project_revisions (org_id, id, project_id, revision, data, note, created_by) VALUES ($1,$2,$3,1,$4,$5,$6)',
-      [newId('rev'), id, JSON.stringify(data), 'created', session.userId]);
-    return reply.code(201).send({ project: inserted.rows[0] });
+    // Counted and written with the factory's row locked: two requests that arrive one line short of
+    // the plan limit must not both find room for one more.
+    const created = await withOrgLock(db, session.orgId, async (q) => {
+      const tx = tenantQuery({ query: q });
+      const count = (await tx<{ count: string }>(session.orgId, 'SELECT count(*)::text AS count FROM projects WHERE org_id = $1 AND archived = false')).rows[0];
+      if (Number(count.count) >= planLimits(plan).lines) return null;
+      const id = newId('prj');
+      const inserted = await tx(session.orgId,
+        `INSERT INTO projects (org_id, id, name, part_number, plant_location, data, revision, created_by, updated_by)
+         VALUES ($1,$2,$3,$4,$5,$6,1,$7,$7) RETURNING ${projectRow}`,
+        [id, name, body.partNumber ?? null, body.plantLocation ?? null, JSON.stringify(data), session.userId]);
+      await tx(session.orgId,
+        'INSERT INTO project_revisions (org_id, id, project_id, revision, data, note, created_by) VALUES ($1,$2,$3,1,$4,$5,$6)',
+        [newId('rev'), id, JSON.stringify(data), 'created', session.userId]);
+      return inserted.rows[0];
+    });
+    if (!created) {
+      return reply.code(402).send({ error: 'plan_line_limit', plan, limit: planLimits(plan).lines });
+    }
+    return reply.code(201).send({ project: created });
   });
 
   app.get('/api/projects/:id', async (request, reply) => {

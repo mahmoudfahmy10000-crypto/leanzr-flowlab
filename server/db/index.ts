@@ -101,7 +101,7 @@ export async function migrate(db: Db): Promise<{ applied: string[] }> {
  * either as a predicate or as the inserted column. A query that forgets it throws here
  * instead of quietly returning another organisation's rows.
  */
-export function tenantQuery(db: Db) {
+export function tenantQuery(db: Pick<Db, 'query'>) {
   return async function scoped<T = Record<string, unknown>>(orgId: string, sql: string, params: unknown[] = []): Promise<QueryResult<T>> {
     if (!orgId) throw new Error('tenant query without an organisation');
     const text = sql.trim();
@@ -115,3 +115,20 @@ export function tenantQuery(db: Db) {
 }
 
 export const newId = (prefix: string) => `${prefix}_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+
+/**
+ * A check-then-write for one organisation, with that organisation's row locked for the length of
+ * it. Two requests that arrive one seat or one line short of the plan limit cannot both get
+ * through: the second waits for the first to commit and then counts the row it wrote.
+ *
+ * Locking the organisation row rather than counting and hoping is the only thing that holds when
+ * two containers answer at the same moment. It is also why this runs inside a transaction: the
+ * lock lives until the transaction ends.
+ */
+export async function withOrgLock<T>(db: Db, orgId: string, work: (q: QueryFn) => Promise<T>): Promise<T> {
+  if (!orgId) throw new Error('org lock without an organisation');
+  return db.transaction(async (q) => {
+    await q('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [orgId]);
+    return work(q);
+  });
+}
