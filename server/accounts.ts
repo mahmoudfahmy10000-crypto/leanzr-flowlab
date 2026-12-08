@@ -149,7 +149,12 @@ export function accounts(db: Db) {
       const org = await orgById(session.orgId);
       return {
         user: { id: row.id, name: row.name, email: row.email, role: session.role, locale: row.locale, mustChangePassword: row.must_change_password },
-        org: org ? { id: org.id, name: org.name, plan: org.plan, subscriptionStatus: org.subscription_status, createdAt: org.created_at } : null,
+        // The role travels with the factory: the screens need to know what this person may do
+        // here without asking a second question.
+        org: org ? {
+          id: org.id, name: org.name, plan: org.plan, subscriptionStatus: org.subscription_status,
+          createdAt: org.created_at, role: session.role,
+        } : null,
       };
     },
 

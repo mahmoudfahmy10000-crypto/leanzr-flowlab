@@ -99,6 +99,13 @@ export const demoApi = {
   resendVerification: () => delay({ ok: true, alreadyVerified: true }),
   // The single-user build has no server and no subscription: the screen says so rather than
   // offering a button that cannot charge anyone.
+  setMemberRole: () => delay({ userId: '', role: 'engineer' }),
+  disableMember: () => delay({ userId: '', disabled: true }),
+  enableMember: () => delay({ userId: '', disabled: false }),
+  transferOwnership: () => delay({ ownerId: '', previousOwnerId: '' }),
+  renameOrg: (name: string) => delay({ id: ORG.id, name }),
+  factories: () => delay([{ id: ORG.id, name: ORG.name, role: ORG.role }]),
+  switchOrg: () => delay({ ok: true, orgId: ORG.id, role: ORG.role }),
   billing: () => delay({
     plan: 'pro', subscriptionStatus: 'active', trialEnds: null, trialDaysLeft: 0, trialExpired: false,
     checkoutAvailable: false, portalAvailable: false,
@@ -113,7 +120,7 @@ export const demoApi = {
   changePassword: () => delay({ ok: true }),
 
   org: () => delay({ org: ORG, members: [{ id: USER.id, name: USER.name, email: USER.email, role: 'owner' as const }], role: 'owner' as const }),
-  addMember: () => delay({ member: { id: uid(), name: 'زميل', email: 'teammate@factory.test', role: 'engineer' as const }, temporaryPassword: 'DEMO-0000-0000' }),
+  addMember: () => delay({ member: { id: uid(), name: 'زميل', email: 'teammate@factory.test', role: 'engineer' as const }, temporaryPassword: 'DEMO-0000-0000', existingAccount: false }),
 
   projects: () => {
     const state = load();

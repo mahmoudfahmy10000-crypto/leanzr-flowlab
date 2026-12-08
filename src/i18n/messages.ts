@@ -7,6 +7,16 @@
  * عنق الزجاجة, وقت قياسي, بدل, محطة, وردية, فاقد.
  */
 export const ar: Record<string, string> = {
+  // ---- team and factory
+  'Make owner': 'خليه المالك',
+  'Turn off': 'أوقف الحساب',
+  'Turn back on': 'رجّع الحساب',
+  'Turned off': 'موقوف',
+  'Save the name': 'احفظ الاسم',
+  'Factory name saved.': 'اسم المصنع اتحفظ.',
+  'This account belongs to more than one factory': 'الحساب ده تابع لأكتر من مصنع',
+  'Hand the factory over to {name}? You become an engineer and lose the owner controls.': 'تسلّم المصنع لـ {name}؟ هتبقى مهندس وتفقد صلاحيات المالك.',
+  'That address already has an account. It now belongs to this factory with the role you chose, and keeps its own password.': 'البريد ده ليه حساب بالفعل. بقى تابع للمصنع ده بالدور اللي اخترته، وبيسيب كلمة سره زي ما هي.',
   'Reset your password': 'استعادة كلمة السر',
   'Send the link': 'ابعت الرابط',
   // ---- passwords and email

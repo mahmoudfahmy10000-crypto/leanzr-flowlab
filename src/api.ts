@@ -8,7 +8,8 @@ export interface SessionUser {
 }
 export interface OrgInfo { id: string; name: string; role: OrgRole }
 export type OrgRole = 'owner' | 'engineer' | 'viewer';
-export interface OrgMember { id: string; name: string; email: string; role: OrgRole; last_login_at?: string | null }
+export interface OrgMember { id: string; name: string; email: string; role: OrgRole; disabled_at?: string | null; last_login_at?: string | null }
+export interface FactorySummary { id: string; name: string; role: OrgRole }
 export interface ProjectMeta {
   id: string; name: string; partNumber: string; plantLocation: string; revision: number;
   archived: boolean; createdAt: string; updatedAt: string; updatedBy: string; createdBy: string;
@@ -150,9 +151,17 @@ export const realApi = {
     };
   },
   addMember: async (input: { email: string; name: string; role: OrgRole }) => {
-    const result = await post<{ user: OrgMember; temporaryPassword: string }>('/api/users/invite', input);
-    return { member: result.user, temporaryPassword: result.temporaryPassword };
+    const result = await post<{ user: OrgMember; temporaryPassword: string | null; existingAccount: boolean }>('/api/users/invite', input);
+    // An address that already has an account keeps its own password and simply joins.
+    return { member: result.user, temporaryPassword: result.temporaryPassword, existingAccount: result.existingAccount };
   },
+  setMemberRole: (userId: string, role: 'engineer' | 'viewer') => request<{ userId: string; role: string }>(`/api/users/${userId}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+  disableMember: (userId: string) => post<{ userId: string; disabled: boolean }>(`/api/users/${userId}/disable`, {}),
+  enableMember: (userId: string) => post<{ userId: string; disabled: boolean }>(`/api/users/${userId}/enable`, {}),
+  transferOwnership: (userId: string) => post<{ ownerId: string; previousOwnerId: string }>(`/api/users/${userId}/transfer-ownership`, {}),
+  renameOrg: (name: string) => request<{ id: string; name: string }>('/api/org', { method: 'PATCH', body: JSON.stringify({ name }) }),
+  factories: async () => (await request<{ orgs: FactorySummary[] }>('/api/me/orgs')).orgs,
+  switchOrg: (orgId: string) => post<{ ok: boolean; orgId: string; role: OrgRole }>('/api/auth/switch-org', { orgId }),
 
   projects: async () => {
     const result = await request<{ projects: ProjectRow[] }>('/api/projects');

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, ApiRequestError, type OrgInfo, type OrgMember, type ProjectMeta, type SessionUser } from '../api.ts';
+import { api, ApiRequestError, type FactorySummary, type OrgInfo, type OrgMember, type ProjectMeta, type SessionUser } from '../api.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { Banner, buttonClass, Field, ghostButtonClass, inputClass, LanguageToggle, Spinner } from '../components/Shell.tsx';
 import { BackupPanel } from '../components/BackupPanel.tsx';
@@ -25,12 +25,17 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState<'engineer' | 'viewer'>('engineer');
   const [tempPassword, setTempPassword] = useState<string | null>(null);
+  const [orgs, setOrgs] = useState<FactorySummary[]>([]);
+  const [factoryName, setFactoryName] = useState('');
+  const [note, setNote] = useState<string | null>(null);
 
   const load = async () => {
     try {
-      const [list, organisation] = await Promise.all([api.projects(), api.org()]);
+      const [list, organisation, factories] = await Promise.all([api.projects(), api.org(), api.factories()]);
       setProjects(list.projects);
       setMembers(organisation.members);
+      setOrgs(factories);
+      setFactoryName((current) => current || organisation.org?.name || '');
       // One line and nothing remembered yet: open it, so the first screen is the morning answer.
       if (!lastProject() && list.projects.length === 1) {
         rememberProject(list.projects[0].id);
@@ -64,7 +69,9 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
     setError(null);
     try {
       const result = await api.addMember({ email: inviteEmail.trim(), name: inviteName.trim(), role: inviteRole });
+      // An existing account joins with its own password: there is nothing to hand over.
       setTempPassword(result.temporaryPassword);
+      setNote(result.existingAccount ? t('That address already has an account. It now belongs to this factory with the role you chose, and keeps its own password.') : null);
       setInviteEmail('');
       setInviteName('');
       await load();
@@ -183,15 +190,97 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
         <section className="space-y-3">
           <h2 className="text-lg font-semibold">{t('Team')}</h2>
           <ul className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-900/40 text-sm">
-            {members.map((member) => (
-              <li key={member.id} className="flex items-center justify-between gap-2 px-4 py-2">
-                <span>{member.name} <span className="text-xs text-slate-500">{member.email}</span></span>
-                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs">
-                  {member.role === 'owner' ? t('Owner') : member.role === 'engineer' ? t('Engineer') : t('Viewer')}
-                </span>
-              </li>
-            ))}
+            {members.map((member) => {
+              const isSelf = member.id === user.id;
+              const canManage = org?.role === 'owner' && !isSelf && member.role !== 'owner';
+              return (
+                <li key={member.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+                  <span>
+                    {member.name} <span className="text-xs text-slate-500">{member.email}</span>
+                    {member.disabled_at && <span className="ms-2 rounded-full bg-rose-500/20 px-2 py-0.5 text-xs text-rose-200">{t('Turned off')}</span>}
+                  </span>
+                  <span className="flex items-center gap-2">
+                    {canManage ? (
+                      <select
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs"
+                        value={member.role}
+                        onChange={async (event) => {
+                          const role = event.target.value as 'engineer' | 'viewer';
+                          try { await api.setMemberRole(member.id, role); await load(); }
+                          catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+                        }}
+                      >
+                        <option value="engineer">{t('Engineer')}</option>
+                        <option value="viewer">{t('Viewer')}</option>
+                      </select>
+                    ) : (
+                      <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs">
+                        {member.role === 'owner' ? t('Owner') : member.role === 'engineer' ? t('Engineer') : t('Viewer')}
+                      </span>
+                    )}
+                    {canManage && (
+                      <button
+                        type="button"
+                        className="text-xs text-slate-400 underline hover:text-rose-300"
+                        onClick={async () => {
+                          try { await (member.disabled_at ? api.enableMember(member.id) : api.disableMember(member.id)); await load(); }
+                          catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+                        }}
+                      >
+                        {member.disabled_at ? t('Turn back on') : t('Turn off')}
+                      </button>
+                    )}
+                    {canManage && (
+                      <button
+                        type="button"
+                        className="text-xs text-slate-400 underline hover:text-cyan-300"
+                        onClick={async () => {
+                          if (!window.confirm(t('Hand the factory over to {name}? You become an engineer and lose the owner controls.', { name: member.name }))) return;
+                          try { await api.transferOwnership(member.id); await load(); }
+                          catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+                        }}
+                      >
+                        {t('Make owner')}
+                      </button>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
+          {org?.role === 'owner' && (
+            <form
+              className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-800 bg-slate-900/40 p-4"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                try { await api.renameOrg(factoryName); setNote(t('Factory name saved.')); await load(); }
+                catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+              }}
+            >
+              <Field label={t('Factory name')}>
+                <input className={inputClass} value={factoryName} onChange={(event) => setFactoryName(event.target.value)} required />
+              </Field>
+              <button type="submit" className={ghostButtonClass}>{t('Save the name')}</button>
+            </form>
+          )}
+          {orgs.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+              <span className="text-sm text-slate-300">{t('This account belongs to more than one factory')}</span>
+              <select
+                className={inputClass}
+                value={org?.id ?? ''}
+                onChange={async (event) => {
+                  const target = event.target.value;
+                  if (!target || target === org?.id) return;
+                  try { await api.switchOrg(target); window.location.reload(); }
+                  catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+                }}
+              >
+                {orgs.map((factory) => <option key={factory.id} value={factory.id}>{factory.name}</option>)}
+              </select>
+            </div>
+          )}
+          {note && <Banner tone="ok">{note}</Banner>}
           {org?.role === 'owner' && (
             <form onSubmit={invite} className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/40 p-4 sm:grid-cols-4">
               <Field label={t('Add a team member')}>
