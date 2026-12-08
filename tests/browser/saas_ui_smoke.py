@@ -60,7 +60,11 @@ def main() -> int:
     try:
         wait_for_health(base)
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel='chrome', args=['--no-sandbox'])
+            try:
+                browser = playwright.chromium.launch(args=['--no-sandbox'])
+            except Exception:
+                # A workstation without Playwright's own Chromium uses the installed Chrome.
+                browser = playwright.chromium.launch(channel='chrome', args=['--no-sandbox'])
             page = browser.new_context(viewport={'width': 414, 'height': 900}).new_page()
             page.goto(base + '/')
             page.wait_for_timeout(1200)

@@ -54,15 +54,17 @@ served by the API as above.
 ## Tests
 
 ```bash
-npm test            # 151 tests: the engineering engine and the server smoke tests
-npm run smoke       # the tenant story only: sign up, save, stale save refused, viewer refused, isolation
-npm run smoke:ui    # real Chromium: sign in, open a line, save, reload, read the value back
+npm test              # 153 unit tests: the engineering engine, the server, the offline queue
+npm run smoke         # the tenant story only: sign up, save, stale save refused, viewer refused, isolation
+npm run smoke:ui      # real Chromium: sign in, open a line, save, reload, read the value back
+npm run test:offline  # real Chromium, with the network cut: refused saves, absence, study queue
 npm run test:browser  # Phase 1 UI regressions, real Chromium
 ```
 
 The engine and its tests are the asset of this project: the SaaS layer wraps them and must not
-change their numbers. `npm run smoke:ui` and `npm run test:browser` start their own servers and
-close only what they started; they need Python Playwright with Chromium, and install nothing.
+change their numbers. The three browser suites start their own servers and close only what they
+started; they need Python Playwright with Chromium, and install nothing. `tests/browser/README.md`
+says how to point them at an installed browser when Playwright has not provisioned one.
 
 ## What you have to supply
 

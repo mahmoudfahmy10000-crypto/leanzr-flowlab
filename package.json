@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "node --import tsx --test src/utils/*.test.ts src/components/*.test.ts src/components/*.test.tsx shared/*.test.mjs server/*.test.mjs server/*.test.ts",
+    "test": "node --import tsx --test src/utils/*.test.ts src/offline/*.test.ts src/components/*.test.ts src/components/*.test.tsx shared/*.test.mjs server/*.test.mjs server/*.test.ts",
     "test:browser": "python3 tests/browser/phase1_regressions.py",
     "start": "tsx server/index.ts",
     "demo": "VITE_DEMO=1 vite build --outDir dist-demo && node scripts/inline-build.mjs dist-demo",
@@ -18,7 +18,8 @@
     "smoke": "node --import tsx --test server/smoke.test.ts",
     "db:migrate": "tsx server/migrate.ts",
     "db:seed": "tsx server/seed.ts",
-    "smoke:ui": "python3 tests/browser/saas_ui_smoke.py"
+    "smoke:ui": "python3 tests/browser/saas_ui_smoke.py",
+    "test:offline": "python3 tests/browser/offline_suite.py"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",

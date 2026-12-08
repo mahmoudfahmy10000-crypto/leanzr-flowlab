@@ -23,6 +23,23 @@ const DB_NAME = 'leanzr-offline';
 const STORE = 'study-queue';
 const VERSION = 1;
 
+export interface StudyQueueStore {
+  put(entry: QueuedStudy): Promise<void>;
+  all(): Promise<QueuedStudy[]>;
+  remove(studyId: string): Promise<void>;
+}
+
+/** The store the tests use: the same contract, no browser. */
+export function memoryStore(seed: QueuedStudy[] = []): StudyQueueStore & { entries: Map<string, QueuedStudy> } {
+  const entries = new Map(seed.map((entry) => [entry.studyId, entry]));
+  return {
+    entries,
+    async put(entry) { entries.set(entry.studyId, entry); },
+    async all() { return [...entries.values()]; },
+    async remove(studyId) { entries.delete(studyId); },
+  };
+}
+
 function available(): boolean {
   return typeof indexedDB !== 'undefined';
 }
@@ -53,20 +70,31 @@ async function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStor
   }
 }
 
-export async function queueStudy(entry: QueuedStudy): Promise<void> {
-  if (!available()) return;
-  try { await withStore('readwrite', (store) => store.put(entry)); } catch { /* the draft in localStorage still holds it */ }
+/** IndexedDB, the one that survives a reload. */
+export function browserStore(): StudyQueueStore {
+  return {
+    async put(entry) {
+      if (!available()) return;
+      try { await withStore('readwrite', (store) => store.put(entry)); } catch { /* the draft in localStorage still holds it */ }
+    },
+    async all() {
+      if (!available()) return [];
+      try { return await withStore<QueuedStudy[]>('readonly', (store) => store.getAll()); } catch { return []; }
+    },
+    async remove(studyId) {
+      if (!available()) return;
+      try { await withStore('readwrite', (store) => store.delete(studyId)); } catch { /* replay retries next time */ }
+    },
+  };
 }
 
-export async function queuedStudies(): Promise<QueuedStudy[]> {
-  if (!available()) return [];
-  try { return await withStore<QueuedStudy[]>('readonly', (store) => store.getAll()); } catch { return []; }
-}
+const defaultStore = browserStore();
 
-export async function dropQueuedStudy(studyId: string): Promise<void> {
-  if (!available()) return;
-  try { await withStore('readwrite', (store) => store.delete(studyId)); } catch { /* replay retries next time */ }
-}
+export const queueStudy = (entry: QueuedStudy, store: StudyQueueStore = defaultStore) => store.put(entry);
+
+export const queuedStudies = (store: StudyQueueStore = defaultStore) => store.all();
+
+export const dropQueuedStudy = (studyId: string, store: StudyQueueStore = defaultStore) => store.remove(studyId);
 
 export interface FlushResult {
   synced: number;
@@ -81,13 +109,14 @@ export interface FlushResult {
  */
 export async function flushQueuedStudies(
   save: (entry: QueuedStudy) => Promise<'saved' | 'conflict' | 'retry'>,
+  store: StudyQueueStore = defaultStore,
 ): Promise<FlushResult> {
-  const queued = await queuedStudies();
+  const queued = await store.all();
   const result: FlushResult = { synced: 0, pending: 0, conflictStudyId: null, reason: null };
   for (const entry of queued) {
     const outcome = await save(entry);
     if (outcome === 'saved') {
-      await dropQueuedStudy(entry.studyId);
+      await store.remove(entry.studyId);
       result.synced += 1;
     } else {
       result.pending += 1;

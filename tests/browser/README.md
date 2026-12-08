@@ -1,5 +1,22 @@
-Run the Phase 1 browser regressions with `npm run test:browser` or `python3 tests/browser/phase1_regressions.py`. The environment must already provide Python's `playwright` package and Chromium (`chromium`, `chromium-browser`, the `CHROMIUM_EXECUTABLE` path, or Playwright's provisioned Chromium executable). The suite installs nothing and changes no npm dependencies.
+Three browser suites run in real Chromium. All of them start their own server on a free
+loopback port, use a fresh browser context, and close only what they started. They install
+nothing and change no npm dependencies.
 
-The suite starts an isolated Vite server on an available loopback port, uses a fresh browser context for every test, and closes only its own server and browser. It asserts real DOM behavior, serialized local project preservation, report status and assumptions, native dialog keyboard behavior, and measured chart pixel geometry. Uncaught page errors fail each test. Synthetic fixtures contain no credentials or production data.
+```bash
+npm run test:browser   # phase 1 regressions: the studio, the report, storage recovery
+npm run smoke:ui       # the SaaS path: sign up, open a line, save, reload, read the value back
+npm run test:offline   # the offline promises: refused saves, absence not faked, studies queued and pushed
+```
 
-The numeric-range report case uses finite task durations whose sum exceeds JavaScript's finite calculation range. This distinguishes runtime engineering assessment from structural import validation. An invalid stored payload is exercised separately to verify explicit recovery retains the original bytes.
+The environment must provide Python's `playwright` package and a Chromium. Either let Playwright
+provision its own (`python -m playwright install chromium`, which is what CI does), or point
+`CHROMIUM_EXECUTABLE` at an installed browser for the phase 1 suite. The two newer suites try
+Playwright's bundled Chromium first and fall back to an installed Chrome.
+
+`test:offline` drives the network offline in the middle of a session, so it is the suite that
+notices if a write starts being queued silently, if an absent worker is pretended to be saved,
+or if a study recorded with no connection is lost instead of pushed when the connection returns.
+
+The phase 1 suite asserts real DOM behavior, serialized local project preservation, report status
+and assumptions, native dialog keyboard behavior, and measured chart pixel geometry. Uncaught page
+errors fail each test. Synthetic fixtures contain no credentials or production data.
