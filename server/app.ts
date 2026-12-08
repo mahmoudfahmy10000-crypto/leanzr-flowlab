@@ -75,6 +75,18 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   ) => {
     const session = await sessionOf(request, jwtSecret);
     if (!session) { reply.code(401).send({ error: 'not_authenticated' }); return null; }
+    // The token is only a claim. Who the account is now, and whether it is still allowed in,
+    // comes from the database on every request: that is what makes a disabled account, a role
+    // change and a password change take effect immediately instead of in twelve hours.
+    const row = (await db.query<{ token_version: number; role: Role; must_change_password: boolean; disabled_at: string | null }>(
+      'SELECT token_version, role, must_change_password, disabled_at FROM users WHERE id = $1 AND org_id = $2',
+      [session.userId, session.orgId])).rows[0];
+    if (!row || row.disabled_at || (session.tokenVersion ?? 0) !== row.token_version) {
+      reply.code(401).send({ error: 'session_revoked' });
+      return null;
+    }
+    session.role = row.role;
+    session.mustChangePassword = row.must_change_password;
     // An account still on its temporary password can see itself and change that password, and
     // nothing else. The screen enforces this; the server has to as well, because the screen is
     // only a client.

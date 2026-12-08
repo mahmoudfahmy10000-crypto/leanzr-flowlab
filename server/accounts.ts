@@ -45,6 +45,8 @@ interface UserRow {
   role: Role;
   locale: string;
   must_change_password: boolean;
+  token_version: number;
+  disabled_at?: string | null;
 }
 
 interface OrgRow {
@@ -60,7 +62,7 @@ const isUniqueViolation = (problem: unknown) =>
 
 export function accounts(db: Db) {
   const userByEmail = async (email: string) =>
-    (await db.query<UserRow>('SELECT id, org_id, name, email, password_hash, role, locale, must_change_password FROM users WHERE lower(email) = $1', [email])).rows[0];
+    (await db.query<UserRow>('SELECT id, org_id, name, email, password_hash, role, locale, must_change_password, token_version FROM users WHERE lower(email) = $1', [email])).rows[0];
 
   const orgById = async (orgId: string) =>
     (await db.query<OrgRow>('SELECT id, name, plan, subscription_status, created_at FROM organizations WHERE id = $1', [orgId])).rows[0];
@@ -80,16 +82,20 @@ export function accounts(db: Db) {
       const userId = newId('usr');
       const locale = input.locale === 'en' ? 'en' : 'ar';
       try {
-        await db.query('INSERT INTO organizations (id, name, plan, subscription_status) VALUES ($1, $2, $3, $4)', [orgId, orgName, 'trial', 'trialing']);
-        await db.query(
-          'INSERT INTO users (id, org_id, name, email, password_hash, role, locale, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-          [userId, orgId, name, email, await hashPassword(input.password), 'owner', locale, false],
-        );
+        // Both rows or neither: a factory that exists with no owner can never be signed into
+        // and blocks its own name.
+        await db.transaction(async (q) => {
+          await q('INSERT INTO organizations (id, name, plan, subscription_status) VALUES ($1, $2, $3, $4)', [orgId, orgName, 'trial', 'trialing']);
+          await q(
+            'INSERT INTO users (id, org_id, name, email, password_hash, role, locale, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+            [userId, orgId, name, email, await hashPassword(input.password), 'owner', locale, false],
+          );
+        });
       } catch (problem) {
         if (isUniqueViolation(problem)) throw new AccountError(409, 'email_taken');
         throw problem;
       }
-      const session: Session = { userId, orgId, role: 'owner', email, mustChangePassword: false };
+      const session: Session = { userId, orgId, role: 'owner', email, mustChangePassword: false, tokenVersion: 0 };
       return {
         session,
         user: { id: userId, name, email, role: 'owner' as Role, locale },
@@ -101,7 +107,10 @@ export function accounts(db: Db) {
     async signIn(email: string, password: string) {
       const row = await userByEmail(email.trim().toLowerCase());
       if (!row || !(await verifyPassword(password, row.password_hash))) throw new AccountError(401, 'credentials_invalid');
-      const session: Session = { userId: row.id, orgId: row.org_id, role: row.role, email: row.email, mustChangePassword: row.must_change_password };
+      const session: Session = {
+        userId: row.id, orgId: row.org_id, role: row.role, email: row.email,
+        mustChangePassword: row.must_change_password, tokenVersion: row.token_version ?? 0,
+      };
       return {
         session,
         user: { id: row.id, name: row.name, role: row.role, locale: row.locale },
@@ -136,9 +145,12 @@ export function accounts(db: Db) {
           'SELECT password_hash FROM users WHERE id = $1 AND org_id = $2', [session.userId, session.orgId])).rows[0];
         if (!row || !(await verifyPassword(currentPassword, row.password_hash))) throw new AccountError(401, 'current_password_wrong');
       }
-      await db.query('UPDATE users SET password_hash = $1, must_change_password = false WHERE id = $2 AND org_id = $3',
-        [await hashPassword(newPassword), session.userId, session.orgId]);
-      return { session: { ...session, mustChangePassword: false } };
+      // Every other session for this account dies with the old password. The caller gets a
+      // token for the new one, so the person who just changed it stays signed in.
+      const bumped = (await db.query<{ token_version: number }>(
+        'UPDATE users SET password_hash = $1, must_change_password = false, token_version = token_version + 1 WHERE id = $2 AND org_id = $3 RETURNING token_version',
+        [await hashPassword(newPassword), session.userId, session.orgId])).rows[0];
+      return { session: { ...session, mustChangePassword: false, tokenVersion: bumped?.token_version ?? (session.tokenVersion ?? 0) + 1 } };
     },
 
     /** One more member, on a temporary password they must replace on first sign-in. */

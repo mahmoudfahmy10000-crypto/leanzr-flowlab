@@ -4,7 +4,11 @@ import { SignJWT, jwtVerify } from 'jose';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 export type Role = 'owner' | 'engineer' | 'viewer';
-export interface Session { userId: string; orgId: string; role: Role; email: string; mustChangePassword: boolean }
+export interface Session {
+  userId: string; orgId: string; role: Role; email: string; mustChangePassword: boolean;
+  /** Bumped whenever every existing session for this account must stop working. */
+  tokenVersion?: number;
+}
 
 export const COOKIE = 'leanzr_session';
 const secret = (value?: string) => new TextEncoder().encode(value || process.env.JWT_SECRET || 'dev-only-change-me');
@@ -13,7 +17,7 @@ export const hashPassword = (plain: string) => bcrypt.hash(plain, 10);
 export const verifyPassword = (plain: string, hash: string) => bcrypt.compare(plain, hash);
 
 export async function issueToken(session: Session, jwtSecret?: string) {
-  return new SignJWT({ ...session })
+  return new SignJWT({ ...session, tv: session.tokenVersion ?? 0 })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('12h')
@@ -27,6 +31,7 @@ export async function readToken(token: string, jwtSecret?: string): Promise<Sess
     return {
       userId: String(payload.userId), orgId: String(payload.orgId), role: payload.role as Role,
       email: String(payload.email ?? ''), mustChangePassword: Boolean(payload.mustChangePassword),
+      tokenVersion: Number(payload.tv ?? 0),
     };
   } catch { return null; }
 }

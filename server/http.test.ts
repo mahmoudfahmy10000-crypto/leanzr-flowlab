@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildApp } from './app.ts';
+import { createDb, migrate } from './db/index.ts';
 
 const cookieOf = (response: { headers: Record<string, unknown> }) => {
   const raw = response.headers['set-cookie'];
@@ -239,5 +240,49 @@ test('an account on a temporary password can only change it, not use the API', a
     assert.equal(after.statusCode, 200, after.body);
   } finally {
     await app.close();
+  }
+});
+
+test('changing a password revokes every other session for that account', async () => {
+  const app = await fresh();
+  try {
+    const signup = await app.inject({ method: 'POST', url: '/api/auth/register', payload: { orgName: 'مصنع', name: 'منى', email: 'revoke@test.local', password: 'first-pass-1' } });
+    const laptop = cookieOf(signup);
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'revoke@test.local', password: 'first-pass-1' } });
+    const phone = cookieOf(login);
+
+    assert.equal((await app.inject({ method: 'GET', url: '/api/me', headers: { cookie: phone } })).statusCode, 200);
+
+    const changed = await app.inject({
+      method: 'POST', url: '/api/auth/change-password', headers: { cookie: laptop },
+      payload: { currentPassword: 'first-pass-1', newPassword: 'second-pass-2' },
+    });
+    assert.equal(changed.statusCode, 200, changed.body);
+
+    // the device that made the change stays in, the other one is out
+    assert.equal((await app.inject({ method: 'GET', url: '/api/me', headers: { cookie: cookieOf(changed) } })).statusCode, 200);
+    const stale = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie: phone } });
+    assert.equal(stale.statusCode, 401, stale.body);
+    assert.equal(JSON.parse(stale.body).error, 'session_revoked');
+    // and so is a token from before the change, replayed
+    assert.equal((await app.inject({ method: 'GET', url: '/api/me', headers: { cookie: laptop } })).statusCode, 401);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a registration that fails half way leaves no orphan factory', async () => {
+  const db = await createDb('pglite:memory://');
+  await migrate(db);
+  try {
+    await assert.rejects(() => db.transaction(async (q) => {
+      await q('INSERT INTO organizations (id, name) VALUES ($1, $2)', ['org_half', 'نصف مصنع']);
+      await q('INSERT INTO users (id, org_id, name, email, password_hash, role) VALUES ($1,$2,$3,$4,$5,$6)', ['usr_half', 'org_half', 'x', 'x@test.local', 'h', 'owner']);
+      throw new Error('boom');
+    }), /boom/);
+    const orgs = await db.query('SELECT id FROM organizations WHERE id = $1', ['org_half']);
+    assert.equal(orgs.rows.length, 0, 'the factory should have been rolled back');
+  } finally {
+    await db.close();
   }
 });

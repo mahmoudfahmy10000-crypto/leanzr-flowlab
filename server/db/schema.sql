@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS users (
   role text NOT NULL CHECK (role IN ('owner','engineer','viewer')),
   locale text NOT NULL DEFAULT 'ar',
   must_change_password boolean NOT NULL DEFAULT false,
+  token_version integer NOT NULL DEFAULT 0,
+  disabled_at timestamptz,
+  email_verified_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (email)
 );
@@ -84,3 +87,9 @@ CREATE INDEX IF NOT EXISTS users_org_idx ON users (org_id, created_at);
 CREATE INDEX IF NOT EXISTS projects_org_updated_idx ON projects (org_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS studies_project_idx ON time_studies (org_id, project_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS revisions_project_idx ON project_revisions (org_id, project_id, revision DESC);
+
+-- Columns added after the first release. CREATE TABLE IF NOT EXISTS leaves an existing
+-- database alone, so each new column also has to be added in place.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version integer NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz;

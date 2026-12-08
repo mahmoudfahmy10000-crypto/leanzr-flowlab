@@ -6,8 +6,11 @@ import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
 
 export interface QueryResult<T> { rows: T[] }
+export type QueryFn = <T = Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<QueryResult<T>>;
 export interface Db {
-  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>>;
+  query: QueryFn;
+  /** Several statements that must all land or none of them: a factory without its owner is not a factory. */
+  transaction<T>(work: (q: QueryFn) => Promise<T>): Promise<T>;
   /** Multi-statement SQL: schema and migrations. Not for parameterised queries. */
   exec(sql: string): Promise<void>;
   close(): Promise<void>;
@@ -24,6 +27,17 @@ export async function createDb(url = process.env.DATABASE_URL): Promise<Db> {
     await lite.waitReady;
     return {
       async query<T>(sql: string, params?: unknown[]) { return (await lite.query<T>(sql, params as never)) as QueryResult<T>; },
+      async transaction<T>(work: (q: QueryFn) => Promise<T>) {
+        await lite.exec('BEGIN');
+        try {
+          const out = await work(async <U>(sql: string, params?: unknown[]) => (await lite.query<U>(sql, params as never)) as QueryResult<U>);
+          await lite.exec('COMMIT');
+          return out;
+        } catch (problem) {
+          await lite.exec('ROLLBACK');
+          throw problem;
+        }
+      },
       async exec(sql: string) { await lite.exec(sql); },
       async close() { await lite.close(); },
     };
@@ -31,6 +45,22 @@ export async function createDb(url = process.env.DATABASE_URL): Promise<Db> {
   const pool = new pg.Pool({ connectionString: url });
   return {
     async query<T>(sql: string, params?: unknown[]) { return (await pool.query(sql, params as never)) as unknown as QueryResult<T>; },
+    async transaction<T>(work: (q: QueryFn) => Promise<T>) {
+      // One client for the whole unit of work: a pooled query would land on a different
+      // connection and would not see the open transaction.
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const out = await work(async <U>(sql: string, params?: unknown[]) => (await client.query(sql, params as never)) as unknown as QueryResult<U>);
+        await client.query('COMMIT');
+        return out;
+      } catch (problem) {
+        await client.query('ROLLBACK');
+        throw problem;
+      } finally {
+        client.release();
+      }
+    },
     async exec(sql: string) { await pool.query(sql); },
     async close() { await pool.end(); },
   };
