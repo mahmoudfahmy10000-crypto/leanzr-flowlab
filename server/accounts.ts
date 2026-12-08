@@ -122,12 +122,20 @@ export function accounts(db: Db) {
       };
     },
 
-    /** Changing the password clears the forced change, so the session is reissued. */
+    /**
+     * Changing the password clears the forced change, so the session is reissued.
+     *
+     * A forced change (the account was created by the owner, who handed over a temporary
+     * password) does not ask for that temporary password again: the session already proves the
+     * person holding it signed in with it a moment ago, and the screen hides the field.
+     */
     async changePassword(session: Session, currentPassword: string, newPassword: string) {
       if (newPassword.length < 8) throw new AccountError(400, 'password_too_short');
-      const row = (await db.query<{ password_hash: string }>(
-        'SELECT password_hash FROM users WHERE id = $1 AND org_id = $2', [session.userId, session.orgId])).rows[0];
-      if (!row || !(await verifyPassword(currentPassword, row.password_hash))) throw new AccountError(401, 'current_password_wrong');
+      if (!session.mustChangePassword) {
+        const row = (await db.query<{ password_hash: string }>(
+          'SELECT password_hash FROM users WHERE id = $1 AND org_id = $2', [session.userId, session.orgId])).rows[0];
+        if (!row || !(await verifyPassword(currentPassword, row.password_hash))) throw new AccountError(401, 'current_password_wrong');
+      }
       await db.query('UPDATE users SET password_hash = $1, must_change_password = false WHERE id = $2 AND org_id = $3',
         [await hashPassword(newPassword), session.userId, session.orgId]);
       return { session: { ...session, mustChangePassword: false } };

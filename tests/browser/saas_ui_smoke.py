@@ -49,9 +49,12 @@ def main() -> int:
     env.update({
         'PORT': str(port),
         'JWT_SECRET': 'ui-smoke-secret',
-        'SITE_DIR': str(ROOT / 'dist'),
+        'SITE_DIR': str(ROOT / 'dist-site'),
         'DATABASE_URL': 'pglite:memory://',
     })
+    # Build what Docker serves, so this suite cannot pass on a bundle production never ships.
+    subprocess.run(['npm', 'run', 'site'], cwd=str(ROOT), check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
     server = subprocess.Popen(
         ['npx', 'tsx', 'server/index.ts'], cwd=str(ROOT), env=env,
         stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True,

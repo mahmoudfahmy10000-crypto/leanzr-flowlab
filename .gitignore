@@ -9,3 +9,6 @@ coverage/
 .pglite/
 dist-demo/
 dist-site/
+__pycache__/
+*.pyc
+.aistudio/

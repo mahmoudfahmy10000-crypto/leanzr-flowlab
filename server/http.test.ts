@@ -166,3 +166,32 @@ test('the health endpoint says which database is behind it', async () => {
     await app.close();
   }
 });
+
+test('a forced password change does not ask for the temporary password again', async () => {
+  const app = await fresh();
+  try {
+    const ownerCookie = await signUp(app, 'owner-force@test.local');
+    const invite = await app.inject({
+      method: 'POST', url: '/api/users/invite', headers: { cookie: ownerCookie },
+      payload: { name: 'سارة', email: 'invited@test.local', role: 'engineer' },
+    });
+    assert.equal(invite.statusCode, 201, invite.body);
+    const temporaryPassword = JSON.parse(invite.body).temporaryPassword;
+
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'invited@test.local', password: temporaryPassword } });
+    assert.equal(login.statusCode, 200, login.body);
+    assert.equal(JSON.parse(login.body).mustChangePassword, true);
+
+    // The screen hides the current-password field for a forced change, so the server must not demand it.
+    const changed = await app.inject({
+      method: 'POST', url: '/api/auth/change-password', headers: { cookie: cookieOf(login) },
+      payload: { currentPassword: '', newPassword: 'brand-new-pass' },
+    });
+    assert.equal(changed.statusCode, 200, changed.body);
+
+    const me = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie: cookieOf(changed) } });
+    assert.equal(JSON.parse(me.body).user.mustChangePassword, false);
+  } finally {
+    await app.close();
+  }
+});
