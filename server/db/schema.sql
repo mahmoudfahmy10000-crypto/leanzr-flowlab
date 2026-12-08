@@ -75,7 +75,8 @@ ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('owner', 'engi
 ALTER TABLE organizations DROP CONSTRAINT IF EXISTS organizations_plan_check;
 ALTER TABLE organizations ADD CONSTRAINT organizations_plan_check CHECK (plan IN ('trial', 'starter', 'pro', 'past_due', 'canceled'));
 ALTER TABLE organizations DROP CONSTRAINT IF EXISTS organizations_status_check;
-ALTER TABLE organizations ADD CONSTRAINT organizations_status_check CHECK (subscription_status IN ('trialing', 'active', 'past_due', 'canceled'));
+-- Stripe's own statuses, all of them: a real webhook must never be refused by our schema.
+ALTER TABLE organizations ADD CONSTRAINT organizations_status_check CHECK (subscription_status IN ('trialing', 'active', 'past_due', 'canceled', 'unpaid', 'incomplete', 'incomplete_expired', 'paused'));
 ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_revision_check;
 ALTER TABLE projects ADD CONSTRAINT projects_revision_check CHECK (revision >= 1);
 ALTER TABLE time_studies DROP CONSTRAINT IF EXISTS studies_revision_check;

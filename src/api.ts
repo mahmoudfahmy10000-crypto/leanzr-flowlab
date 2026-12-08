@@ -15,6 +15,19 @@ export interface ProjectMeta {
   updatedByName?: string; createdByName?: string; access?: 'read' | 'write'; shared?: boolean;
   shares?: { id: string; name: string; email: string; role: string }[];
 }
+export interface BillingPlanOffer { id: 'starter' | 'pro'; lines: number | null; members: number | null; configured: boolean }
+export interface BillingState {
+  plan: string;
+  subscriptionStatus: string;
+  trialEnds: string | null;
+  trialDaysLeft: number;
+  trialExpired: boolean;
+  checkoutAvailable: boolean;
+  portalAvailable: boolean;
+  limits: { lines: number | null; members: number | null };
+  usage: { lines: number; members: number };
+  plans: BillingPlanOffer[];
+}
 export interface RevisionEntry { revision: number; note: string; createdAt: string; createdByName: string }
 export interface StudyElementPayload {
   id: string; name: string; taskId?: string | null; rating: number; allowance: number;
@@ -103,6 +116,11 @@ export const realApi = {
   logout: () => post<{ ok: boolean }>('/api/auth/logout'),
   changePassword: (currentPassword: string, newPassword: string) =>
     post<{ ok: boolean }>('/api/auth/change-password', { currentPassword, newPassword }),
+
+  /** What this factory is paying for, how much of it it uses, and whether it can pay at all. */
+  billing: () => request<BillingState>('/api/billing'),
+  checkout: (plan: 'starter' | 'pro') => post<{ url: string }>('/api/billing/checkout', { plan }),
+  billingPortal: () => post<{ url: string }>('/api/billing/portal'),
 
   /** The organisation the session belongs to, with the caller's role in it. */
   org: async () => {

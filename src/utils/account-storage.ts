@@ -7,6 +7,8 @@
  * exception worth protecting, because it can hold field work that has not reached the server
  * yet, so it survives its own owner signing back in and is dropped when somebody else does.
  */
+import { queuedStudies } from '../offline/studyQueue.ts';
+
 const OWNER_KEY = 'leanzr_session_owner';
 const APP_PREFIXES = ['leanzr_', 'leanzr:'];
 const OFFLINE_DB = 'leanzr-offline';
@@ -63,10 +65,7 @@ export async function releaseStorage(): Promise<void> {
   if (!store) return;
   wipeLocal(store);
   let pending = 0;
-  try {
-    const { queuedStudies } = await import('../offline/studyQueue.ts');
-    pending = (await queuedStudies()).length;
-  } catch { pending = 0; }
+  try { pending = (await queuedStudies()).length; } catch { pending = 0; }
   if (pending === 0) {
     dropOfflineQueue();
     store.removeItem(OWNER_KEY);

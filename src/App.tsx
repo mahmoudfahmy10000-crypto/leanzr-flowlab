@@ -1,6 +1,7 @@
 /** Application shell: session, language, and the route table. */
 import React, { useCallback, useEffect, useState } from 'react';
 import { claimStorageFor, releaseStorage } from './utils/account-storage.ts';
+import { BillingPage } from './pages/BillingPage.tsx';
 import { api, type OrgInfo, type SessionUser } from './api.ts';
 import { I18nProvider } from './i18n/index.tsx';
 import { navigate, useRoute } from './router.ts';
@@ -79,6 +80,9 @@ function AppInner() {
   }
 
   const [first, id, section, third] = route.segments;
+  if (first === 'billing') {
+    return <BillingPage user={session.user} onSignOut={signOut} />;
+  }
   if (first === 'p' && id) {
     if (section === 'study') {
       return <StudyPage projectId={id} studyId={third} onBack={() => navigate(`/p/${id}`)} />;

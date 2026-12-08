@@ -93,6 +93,19 @@ export const demoApi = {
   login: () => delay({ user: USER, org: ORG }),
   register: () => delay({ user: USER, org: ORG }),
   logout: () => delay({ ok: true }),
+  // The single-user build has no server and no subscription: the screen says so rather than
+  // offering a button that cannot charge anyone.
+  billing: () => delay({
+    plan: 'pro', subscriptionStatus: 'active', trialEnds: null, trialDaysLeft: 0, trialExpired: false,
+    checkoutAvailable: false, portalAvailable: false,
+    limits: { lines: null, members: null }, usage: { lines: 0, members: 1 },
+    plans: [
+      { id: 'starter' as const, lines: 3, members: 5, configured: false },
+      { id: 'pro' as const, lines: null, members: null, configured: false },
+    ],
+  }),
+  checkout: () => delay({ url: '' }),
+  billingPortal: () => delay({ url: '' }),
   changePassword: () => delay({ ok: true }),
 
   org: () => delay({ org: ORG, members: [{ id: USER.id, name: USER.name, email: USER.email, role: 'owner' as const }], role: 'owner' as const }),

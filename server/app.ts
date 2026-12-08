@@ -2,9 +2,13 @@
  * The API. Every tenant read and write goes through `scoped`, which refuses a query
  * that has no org_id. Roles are checked at the route, tenancy at the database layer.
  */
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
+import {
+  BillingError, planForPrice, planForSubscription, stripeGateway, trialEndsAt, trialExpired, TRIAL_DAYS,
+  type BillingGateway, type PlanId, type SubscriptionStatus,
+} from './billing.ts';
 import fastifyStatic from '@fastify/static';
 import rateLimit from '@fastify/rate-limit';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -23,6 +27,10 @@ export interface AppOptions {
   cookieSecure?: boolean;
   trustProxy?: boolean;
   stripeWebhookSecret?: string;
+  stripeSecretKey?: string;
+  stripePrices?: Partial<Record<PlanId, string>>;
+  billingGateway?: BillingGateway;
+  trialDays?: number;
   siteDir?: string;
   logger?: boolean;
 }
@@ -33,6 +41,14 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   await migrate(db);
   const scoped = tenantQuery(db);
   const accountsApi = accounts(db);
+  const trialDays = options.trialDays ?? TRIAL_DAYS;
+  const stripePrices = options.stripePrices ?? {
+    starter: process.env.STRIPE_PRICE_STARTER,
+    pro: process.env.STRIPE_PRICE_PRO,
+  };
+  const stripeKey = options.stripeSecretKey ?? process.env.STRIPE_SECRET_KEY;
+  // No key, no gateway: billing routes say so instead of pretending to charge anyone.
+  const billing = options.billingGateway ?? (stripeKey ? stripeGateway({ secretKey: stripeKey, prices: stripePrices }) : null);
   const jwtSecret = options.jwtSecret;
   const secure = options.cookieSecure ?? process.env.NODE_ENV === 'production';
 
@@ -51,11 +67,21 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof PayloadError) return reply.code(400).send({ error: error.code });
     if (error instanceof AccountError) return reply.code(error.status).send({ error: error.code });
+    if (error instanceof BillingError) return reply.code(error.status).send({ error: error.code });
     const status = (error as { statusCode?: number }).statusCode;
     if (status && status >= 400 && status < 500) {
       return reply.code(status).send({ error: (error as { code?: string }).code ?? (error as Error).message });
     }
     return reply.code(500).send({ error: 'server_error' });
+  });
+
+  // Stripe signs the exact bytes it sent, so the raw body is kept for the webhook. Re-serialising
+  // the parsed object would produce a different string and every real event would fail.
+  app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (request, body, done) => {
+    (request as FastifyRequest & { rawBody?: Buffer }).rawBody = body as Buffer;
+    if (!body || !(body as Buffer).length) return done(null, {});
+    try { done(null, JSON.parse((body as Buffer).toString('utf8'))); }
+    catch (problem) { done(problem as Error); }
   });
 
   // Writes from another origin are refused before any route sees them.
@@ -122,6 +148,13 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const session = await requireSession(request, reply);
     if (!session) return null;
     if (!canWrite(session.role)) { reply.code(403).send({ error: 'read_only_role', role: session.role }); return null; }
+    // A finished trial stops writes, keeps every read. Nothing is hidden or deleted.
+    const org = (await db.query<{ plan: string; subscription_status: string; created_at: string }>(
+      'SELECT plan, subscription_status, created_at FROM organizations WHERE id = $1', [session.orgId])).rows[0];
+    if (org && trialExpired({ plan: org.plan, status: org.subscription_status, createdAt: org.created_at, days: trialDays })) {
+      reply.code(402).send({ error: 'trial_expired', trialEndsAt: trialEndsAt(org.created_at, trialDays) });
+      return null;
+    }
     return session;
   };
   const requireOwner = async (request: Parameters<typeof sessionOf>[0], reply: Parameters<typeof setSessionCookie>[0]) => {
@@ -330,62 +363,143 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   });
 
   // ---------------------------------------------------------------- billing
+  const orgBilling = async (orgId: string) =>
+    (await db.query<{ id: string; name: string; plan: string; subscription_status: string; created_at: string; stripe_customer_id: string | null }>(
+      'SELECT id, name, plan, subscription_status, created_at, stripe_customer_id FROM organizations WHERE id = $1', [orgId])).rows[0];
+
+  /** The Stripe customer for this factory, created on first use and remembered from then on. */
+  const ensureCustomer = async (session: Session): Promise<string> => {
+    if (!billing) throw new BillingError(503, 'stripe_not_configured');
+    const org = await orgBilling(session.orgId);
+    if (!org) throw new BillingError(404, 'not_found');
+    if (org.stripe_customer_id) return org.stripe_customer_id;
+    const customerId = await billing.createCustomer({ orgId: org.id, orgName: org.name, email: session.email });
+    await db.query('UPDATE organizations SET stripe_customer_id = $1 WHERE id = $2', [customerId, org.id]);
+    return customerId;
+  };
+
+  const originOf = (request: Parameters<typeof sessionOf>[0]) => {
+    const origin = String(request.headers.origin ?? '');
+    if (/^https?:\/\//.test(origin)) return origin.replace(/\/$/, '');
+    return `${request.protocol}://${request.headers.host ?? 'localhost'}`;
+  };
+
   app.get('/api/billing', async (request, reply) => {
     const session = await requireOwner(request, reply);
     if (!session) return;
-    const org = (await db.query<{ id: string; name: string; plan: string; subscription_status: string; created_at: string }>(
-      'SELECT id, name, plan, subscription_status, created_at FROM organizations WHERE id = $1', [session.orgId])).rows[0];
+    const org = await orgBilling(session.orgId);
     const used = (await scoped<{ lines: string }>(session.orgId, 'SELECT count(*)::text AS lines FROM projects WHERE org_id = $1 AND archived = false')).rows[0];
     const members = (await db.query<{ count: string }>('SELECT count(*)::text AS count FROM users WHERE org_id = $1', [session.orgId])).rows[0];
-    const trialEnds = org ? new Date(new Date(org.created_at).getTime() + 14 * 86400_000).toISOString() : null;
+    const plan = org?.plan ?? 'trial';
+    const status = org?.subscription_status ?? 'trialing';
+    const trialEnd = org ? trialEndsAt(org.created_at, trialDays) : null;
+    const expired = org ? trialExpired({ plan, status, createdAt: org.created_at, days: trialDays }) : false;
     return {
-      plan: org?.plan ?? 'trial', subscriptionStatus: org?.subscription_status ?? 'trialing', trialEnds,
-      limits: planLimits(org?.plan ?? 'trial'), usage: { lines: Number(used.lines), members: Number(members.count) },
+      plan,
+      subscriptionStatus: status,
+      trialEnds: trialEnd,
+      trialDaysLeft: trialEnd && status === 'trialing'
+        ? Math.max(0, Math.ceil((new Date(trialEnd).getTime() - Date.now()) / 86_400_000))
+        : 0,
+      trialExpired: expired,
+      // What is actually available, so the screen can say "not configured" instead of showing a
+      // button that cannot work.
+      checkoutAvailable: Boolean(billing && (stripePrices.starter || stripePrices.pro)),
+      portalAvailable: Boolean(billing && org?.stripe_customer_id),
+      limits: planLimits(plan),
+      usage: { lines: Number(used.lines), members: Number(members.count) },
       plans: [
-        { id: 'starter', lines: 3, members: 5, price: 'placeholder' },
-        { id: 'pro', lines: 'unlimited', members: 'unlimited', price: 'placeholder' },
+        // null means no limit. A string would be rendered as a number's neighbour and read wrong.
+        { id: 'starter', lines: 3, members: 5, configured: Boolean(stripePrices.starter) },
+        { id: 'pro', lines: null, members: null, configured: Boolean(stripePrices.pro) },
       ],
     };
   });
 
-  /** Stripe-shaped webhook. Signature is verified only when a secret is configured. */
+  app.post('/api/billing/checkout', async (request, reply) => {
+    const session = await requireOwner(request, reply);
+    if (!session) return;
+    if (!billing) return reply.code(503).send({ error: 'stripe_not_configured' });
+    const body = request.body as { plan?: string };
+    const plan: PlanId = body.plan === 'pro' ? 'pro' : 'starter';
+    const base = originOf(request);
+    const customerId = await ensureCustomer(session);
+    const url = await billing.createCheckout({
+      customerId, plan, orgId: session.orgId,
+      successUrl: `${base}/#/billing?checkout=done`,
+      cancelUrl: `${base}/#/billing?checkout=cancelled`,
+    });
+    return { url };
+  });
+
+  app.post('/api/billing/portal', async (request, reply) => {
+    const session = await requireOwner(request, reply);
+    if (!session) return;
+    if (!billing) return reply.code(503).send({ error: 'stripe_not_configured' });
+    const customerId = await ensureCustomer(session);
+    const url = await billing.createPortal({ customerId, returnUrl: `${originOf(request)}/#/billing` });
+    return { url };
+  });
+
+  /**
+   * Stripe's webhook. Three things this route refuses to do: accept anything without a configured
+   * secret, trust a signature computed over a re-serialised body, and accept an old signed body
+   * replayed later. The raw bytes are what Stripe signed, so the raw bytes are what is checked.
+   */
   app.post('/api/billing/webhook', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
     const secret = options.stripeWebhookSecret ?? process.env.STRIPE_WEBHOOK_SECRET;
-    const raw = typeof request.body === 'string' ? request.body : JSON.stringify(request.body ?? {});
-    if (secret) {
-      const header = String(request.headers['stripe-signature'] ?? '');
-      const parts = Object.fromEntries(header.split(',').map((piece) => piece.split('=') as [string, string]));
-      const expected = createHmac('sha256', secret).update(`${parts.t}.${raw}`).digest('hex');
-      const given = Buffer.from(parts.v1 ?? '', 'utf8');
-      const want = Buffer.from(expected, 'utf8');
-      if (!given.length || given.length !== want.length || !timingSafeEqual(given, want)) {
-        return reply.code(400).send({ error: 'signature_invalid' });
-      }
+    if (!secret) return reply.code(503).send({ error: 'webhook_not_configured' });
+    const raw = (request as FastifyRequest & { rawBody?: Buffer }).rawBody;
+    if (!raw || !raw.length) return reply.code(400).send({ error: 'body_missing' });
+
+    const header = String(request.headers['stripe-signature'] ?? '');
+    const parts = Object.fromEntries(header.split(',').map((piece) => piece.split('=') as [string, string]));
+    const timestamp = Number(parts.t ?? 0);
+    if (!timestamp || Math.abs(Date.now() / 1000 - timestamp) > 300) return reply.code(400).send({ error: 'signature_stale' });
+    const expected = createHmac('sha256', secret).update(`${parts.t}.${raw.toString('utf8')}`).digest('hex');
+    const given = Buffer.from(parts.v1 ?? '', 'utf8');
+    const want = Buffer.from(expected, 'utf8');
+    if (!given.length || given.length !== want.length || !timingSafeEqual(given, want)) {
+      return reply.code(400).send({ error: 'signature_invalid' });
     }
+
     let event: { type?: string; data?: { object?: Record<string, unknown> } };
-    try { event = JSON.parse(raw); } catch { return reply.code(400).send({ error: 'bad_json' }); }
-    const object = event.data?.object ?? {};
+    try { event = JSON.parse(raw.toString('utf8')); } catch { return reply.code(400).send({ error: 'bad_json' }); }
+    const object = (event.data?.object ?? {}) as Record<string, unknown>;
     const customer = typeof object.customer === 'string' ? object.customer : null;
-    const planFromPrice = () => {
-      const meta = (object.metadata ?? {}) as Record<string, string>;
-      if (meta.plan) return meta.plan;
-      const items = object.items as { data?: { price?: { nickname?: string; metadata?: Record<string, string> } }[] } | undefined;
-      const nickname = items?.data?.[0]?.price?.nickname?.toLowerCase();
-      return nickname === 'pro' ? 'pro' : nickname === 'starter' ? 'starter' : null;
+    const metadata = (object.metadata ?? {}) as Record<string, string>;
+    const firstPrice = (object.items as { data?: { price?: { id?: string; nickname?: string } }[] } | undefined)?.data?.[0]?.price;
+    const paidPlan = planForPrice({
+      priceId: firstPrice?.id ?? null,
+      metadataPlan: metadata.plan ?? firstPrice?.nickname ?? null,
+      prices: stripePrices,
+    }) ?? 'starter';
+
+    const apply = async (status: SubscriptionStatus, plan: PlanId) => {
+      if (!customer) return { matched: false };
+      const mapped = planForSubscription(status, plan);
+      const result = await db.query<{ id: string }>(
+        'UPDATE organizations SET plan = $1, subscription_status = $2 WHERE stripe_customer_id = $3 RETURNING id',
+        [mapped.plan, mapped.status, customer],
+      );
+      return { matched: result.rows.length > 0, plan: mapped.plan, status: mapped.status };
     };
-    const setOrg = async (plan: string, status: string) => {
-      if (!customer) return 0;
-      const result = await db.query('UPDATE organizations SET plan = $1, subscription_status = $2 WHERE stripe_customer_id = $3', [plan, status, customer]);
-      return result.rows.length;
-    };
+
     switch (event.type) {
-      case 'checkout.session.completed': { const plan = planFromPrice() ?? 'starter'; await setOrg(plan, 'active'); break; }
-      case 'customer.subscription.updated': { const plan = planFromPrice() ?? 'starter'; await setOrg(plan, String(object.status ?? 'active')); break; }
-      case 'customer.subscription.deleted': { await setOrg('trial', 'canceled'); break; }
-      case 'invoice.payment_failed': { await setOrg('past_due', 'past_due'); break; }
-      default: break;
+      case 'checkout.session.completed':
+        return { received: true, ...(await apply('active', paidPlan)) };
+      case 'customer.subscription.created':
+      case 'customer.subscription.updated':
+        return { received: true, ...(await apply(String(object.status ?? 'active') as SubscriptionStatus, paidPlan)) };
+      case 'customer.subscription.deleted':
+        return { received: true, ...(await apply('canceled', paidPlan)) };
+      case 'invoice.payment_failed':
+        return { received: true, ...(await apply('past_due', paidPlan)) };
+      case 'invoice.paid':
+        return { received: true, ...(await apply('active', paidPlan)) };
+      default:
+        return { received: true, ignored: event.type ?? 'unknown' };
     }
-    return { received: true };
   });
 
   app.get('/api/health', async () => ({ ok: true, database: process.env.DATABASE_URL ? 'postgres' : 'pglite' }));
