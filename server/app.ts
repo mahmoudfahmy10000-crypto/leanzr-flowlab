@@ -33,6 +33,7 @@ export interface AppOptions {
   billingGateway?: BillingGateway;
   mailer?: Mailer;
   appUrl?: string;
+  superAdminEmails?: string;
   trialDays?: number;
   siteDir?: string;
   logger?: boolean;
@@ -52,6 +53,13 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   const stripeKey = options.stripeSecretKey ?? process.env.STRIPE_SECRET_KEY;
   // No key, no gateway: billing routes say so instead of pretending to charge anyone.
   const billing = options.billingGateway ?? (stripeKey ? stripeGateway({ secretKey: stripeKey, prices: stripePrices }) : null);
+  // Who may look across every factory. Named in configuration, not granted through a screen.
+  const superAdmins = (options.superAdminEmails ?? process.env.SUPER_ADMIN_EMAILS ?? '')
+    .split(',').map((value) => value.trim().toLowerCase()).filter(Boolean);
+  const syncSuperAdmin = async (userId: string, email: string) => {
+    if (!superAdmins.length) return;
+    await db.query('UPDATE users SET is_super_admin = $1 WHERE id = $2', [superAdmins.includes(email.toLowerCase()), userId]);
+  };
   const jwtSecret = options.jwtSecret;
   const secure = options.cookieSecure ?? process.env.NODE_ENV === 'production';
 
@@ -185,11 +193,12 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     config: { rateLimit: { max: 10, timeWindow: '10 minutes' } },
   }, async (request, reply) => {
     const body = request.body as { orgName?: string; name?: string; email?: string; password?: string; locale?: string };
-    const result = await accountsApi.register({
+    const registered = await accountsApi.register({
       orgName: body.orgName ?? '', name: body.name ?? '', email: body.email ?? '', password: body.password ?? '', locale: body.locale,
     });
-    await signIn(result.session, reply);
-    return reply.code(201).send({ user: result.user, org: result.org });
+    await syncSuperAdmin(registered.session.userId, registered.session.email);
+    await signIn(registered.session, reply);
+    return reply.code(201).send({ user: registered.user, org: registered.org });
   });
 
   app.post('/api/auth/login', {
@@ -197,6 +206,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   }, async (request, reply) => {
     const body = request.body as { email?: string; password?: string };
     const result = await accountsApi.signIn(body.email ?? '', body.password ?? '');
+    await syncSuperAdmin(result.session.userId, result.session.email);
     await signIn(result.session, reply);
     return { user: result.user, mustChangePassword: result.mustChangePassword };
   });
@@ -539,6 +549,42 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const result = await accountsApi.switchTo(session, String(body.orgId ?? ''));
     await signIn(result.session, reply);
     return { ok: true, orgId: result.session.orgId, role: result.session.role };
+  });
+
+  // ---------------------------------------------------------------- across factories
+  const requireSuperAdmin = async (request: Parameters<typeof sessionOf>[0], reply: Parameters<typeof setSessionCookie>[0]) => {
+    const session = await requireSession(request, reply);
+    if (!session) return null;
+    const row = (await db.query<{ is_super_admin: boolean }>('SELECT is_super_admin FROM users WHERE id = $1', [session.userId])).rows[0];
+    if (!row?.is_super_admin) { reply.code(403).send({ error: 'not_super_admin' }); return null; }
+    return session;
+  };
+
+  /** Every factory, with what it is paying and how much it uses. Read-only: this view never acts on a factory. */
+  app.get('/api/admin/orgs', async (request, reply) => {
+    const session = await requireSuperAdmin(request, reply);
+    if (!session) return;
+    const rows = await db.query(
+      `SELECT o.id, o.name, o.plan, o.subscription_status, o.created_at,
+              (SELECT count(*) FROM memberships m WHERE m.org_id = o.id AND m.disabled_at IS NULL) AS members,
+              (SELECT count(*) FROM projects p WHERE p.org_id = o.id AND p.archived = false) AS projects,
+              (SELECT max(p.updated_at) FROM projects p WHERE p.org_id = o.id) AS last_activity
+       FROM organizations o ORDER BY o.created_at DESC`);
+    return { orgs: rows.rows };
+  });
+
+  app.get('/api/admin/orgs/:id', async (request, reply) => {
+    const session = await requireSuperAdmin(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const org = (await db.query<{ id: string; name: string; plan: string; subscription_status: string; created_at: string }>(
+      'SELECT id, name, plan, subscription_status, created_at FROM organizations WHERE id = $1', [id])).rows[0];
+    if (!org) return reply.code(404).send({ error: 'not_found' });
+    const members = (await db.query(
+      'SELECT u.name, u.email, m.role, m.disabled_at FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY m.created_at', [id])).rows;
+    const projects = (await db.query(
+      'SELECT id, name, revision, updated_at FROM projects WHERE org_id = $1 AND archived = false ORDER BY updated_at DESC', [id])).rows;
+    return { org, members, projects };
   });
 
   // ---------------------------------------------------------------- billing

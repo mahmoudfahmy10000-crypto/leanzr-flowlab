@@ -94,6 +94,9 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
           </div>
           <div className="flex items-center gap-2">
             <LanguageToggle />
+            {user.isSuperAdmin && (
+              <button type="button" className={ghostButtonClass} onClick={() => navigate('/admin')}>{t('Factories')}</button>
+            )}
             {org?.role === 'owner' && (
               <button type="button" className={ghostButtonClass} onClick={() => navigate('/billing')}>{t('Subscription')}</button>
             )}

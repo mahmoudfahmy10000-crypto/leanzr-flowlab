@@ -143,12 +143,16 @@ export function accounts(db: Db) {
     /** The signed-in person and their factory, or a refusal if the account is gone. */
     async profile(session: Session) {
       const row = (await db.query<UserRow>(
-        'SELECT id, org_id, name, email, password_hash, role, locale, must_change_password, disabled_at FROM users WHERE id = $1',
+        'SELECT id, org_id, name, email, password_hash, role, locale, must_change_password, disabled_at, is_super_admin FROM users WHERE id = $1',
         [session.userId])).rows[0];
       if (!row) throw new AccountError(401, 'not_authenticated');
       const org = await orgById(session.orgId);
       return {
-        user: { id: row.id, name: row.name, email: row.email, role: session.role, locale: row.locale, mustChangePassword: row.must_change_password },
+        user: {
+          id: row.id, name: row.name, email: row.email, role: session.role, locale: row.locale,
+          mustChangePassword: row.must_change_password,
+          isSuperAdmin: (row as UserRow & { is_super_admin?: boolean }).is_super_admin ?? false,
+        },
         // The role travels with the factory: the screens need to know what this person may do
         // here without asking a second question.
         org: org ? {

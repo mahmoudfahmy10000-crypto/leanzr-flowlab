@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { claimStorageFor, releaseStorage } from './utils/account-storage.ts';
 import { BillingPage } from './pages/BillingPage.tsx';
+import { AdminPage } from './pages/AdminPage.tsx';
 import { ResetPasswordPage } from './pages/ResetPasswordPage.tsx';
 import { VerifyEmailPage } from './pages/VerifyEmailPage.tsx';
 import { api, type OrgInfo, type SessionUser } from './api.ts';
@@ -86,6 +87,9 @@ function AppInner() {
   }
 
   const [first, id, section, third] = route.segments;
+  if (first === 'admin' && session.user.isSuperAdmin) {
+    return <AdminPage user={session.user} onSignOut={signOut} />;
+  }
   if (first === 'billing') {
     return <BillingPage user={session.user} onSignOut={signOut} />;
   }

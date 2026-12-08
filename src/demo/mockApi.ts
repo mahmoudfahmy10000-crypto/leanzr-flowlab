@@ -105,6 +105,8 @@ export const demoApi = {
   transferOwnership: () => delay({ ownerId: '', previousOwnerId: '' }),
   renameOrg: (name: string) => delay({ id: ORG.id, name }),
   factories: () => delay([{ id: ORG.id, name: ORG.name, role: ORG.role }]),
+  adminOrgs: () => delay([]),
+  adminOrg: () => delay({ org: { id: ORG.id, name: ORG.name, plan: 'pro', subscription_status: 'active', created_at: new Date().toISOString() }, members: [], projects: [] }),
   switchOrg: () => delay({ ok: true, orgId: ORG.id, role: ORG.role }),
   billing: () => delay({
     plan: 'pro', subscriptionStatus: 'active', trialEnds: null, trialDaysLeft: 0, trialExpired: false,

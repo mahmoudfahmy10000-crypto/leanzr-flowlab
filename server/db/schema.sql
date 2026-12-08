@@ -94,6 +94,7 @@ CREATE INDEX IF NOT EXISTS revisions_project_idx ON project_revisions (org_id, p
 ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version integer NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_super_admin boolean NOT NULL DEFAULT false;
 
 -- Single-use links for password reset and email verification. Only the hash is stored: a copy of
 -- this table is not a set of working links.

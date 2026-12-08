@@ -7,6 +7,11 @@
  * عنق الزجاجة, وقت قياسي, بدل, محطة, وردية, فاقد.
  */
 export const ar: Record<string, string> = {
+  // ---- administration
+  'Factories': 'المصانع',
+  'Factory': 'المصنع',
+  'No factories yet.': 'مفيش مصانع لسه.',
+  'This view is read-only: it can look at a factory, not change it.': 'الشاشة دي للعرض بس: تشوف المصنع، مش تغيّره.',
   // ---- team and factory
   'Make owner': 'خليه المالك',
   'Turn off': 'أوقف الحساب',

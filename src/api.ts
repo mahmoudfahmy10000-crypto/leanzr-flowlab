@@ -5,11 +5,22 @@ export interface SessionUser {
   name: string;
   locale: string;
   mustChangePassword: boolean;
+  /** May look across every factory. Granted by configuration, never by a screen. */
+  isSuperAdmin?: boolean;
 }
 export interface OrgInfo { id: string; name: string; role: OrgRole }
 export type OrgRole = 'owner' | 'engineer' | 'viewer';
 export interface OrgMember { id: string; name: string; email: string; role: OrgRole; disabled_at?: string | null; last_login_at?: string | null }
 export interface FactorySummary { id: string; name: string; role: OrgRole }
+export interface AdminOrgRow {
+  id: string; name: string; plan: string; subscription_status: string; created_at: string;
+  members: string; projects: string; last_activity: string | null;
+}
+export interface AdminOrgDetail {
+  org: { id: string; name: string; plan: string; subscription_status: string; created_at: string };
+  members: { name: string; email: string; role: OrgRole; disabled_at: string | null }[];
+  projects: { id: string; name: string; revision: number; updated_at: string }[];
+}
 export interface ProjectMeta {
   id: string; name: string; partNumber: string; plantLocation: string; revision: number;
   archived: boolean; createdAt: string; updatedAt: string; updatedBy: string; createdBy: string;
@@ -161,6 +172,8 @@ export const realApi = {
   transferOwnership: (userId: string) => post<{ ownerId: string; previousOwnerId: string }>(`/api/users/${userId}/transfer-ownership`, {}),
   renameOrg: (name: string) => request<{ id: string; name: string }>('/api/org', { method: 'PATCH', body: JSON.stringify({ name }) }),
   factories: async () => (await request<{ orgs: FactorySummary[] }>('/api/me/orgs')).orgs,
+  adminOrgs: async () => (await request<{ orgs: AdminOrgRow[] }>('/api/admin/orgs')).orgs,
+  adminOrg: (id: string) => request<AdminOrgDetail>(`/api/admin/orgs/${id}`),
   switchOrg: (orgId: string) => post<{ ok: boolean; orgId: string; role: OrgRole }>('/api/auth/switch-org', { orgId }),
 
   projects: async () => {
