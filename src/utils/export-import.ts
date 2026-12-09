@@ -74,7 +74,7 @@ export function parseProjectJSON(text: string): ReturnType<typeof validateProjec
 interface CSVRecord { fields: string[]; line: number }
 
 /** Parse records, rather than physical lines, so quoted CR/LF and escaped quotes survive. */
-function parseCSVRecords(text: string): { records: CSVRecord[]; errors: string[] } {
+export function parseCSVRecords(text: string): { records: CSVRecord[]; errors: string[] } {
   const records: CSVRecord[] = [];
   let fields: string[] = [];
   let field = '';
@@ -273,7 +273,7 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
  * Excel and this app's own writer both drop trailing empty cells, so a short row is padded to the
  * header's width: a missing cell at the end of a row is a blank, not a broken row.
  */
-function sheetToCSV(rows: ReadCell[][]): string {
+export function sheetToCSV(rows: ReadCell[][]): string {
   const width = rows[0]?.length ?? 0;
   return rows.map((row) => {
     const padded: ReadCell[] = [...row];

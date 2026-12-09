@@ -67,3 +67,16 @@ test('with no shift recorded the pieces of a shift are unknown, not guessed', ()
   assert.match(html, /مفيش ورديات متسجلة/);
   assert.doesNotMatch(html, /١٬٦٨٠/);
 });
+
+test('an imported shift row is refused in Arabic, by its line number', async () => {
+  const { parseShiftResults } = await import('../utils/shift-import.ts');
+  const arabic = (key: string, params: Record<string, string | number> = {}) =>
+    key.replace(/\{(\w+)\}/g, (_match, name: string) => String(params[name] ?? ''));
+  const result = parseShiftResults(
+    ['Date,Shift,Made', '2026-12-09,صباحي,200', '2026-02-30,صباحي,10'].join('\r\n'),
+    [{ id: 'sh1', name: 'صباحي', startMinute: 480, lengthMinutes: 480 }],
+    arabic,
+  );
+  assert.equal(result.rows.length, 0);
+  assert.match(result.errors[0], /Row 3: the date "2026-02-30"/);
+});
