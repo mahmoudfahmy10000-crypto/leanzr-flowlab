@@ -58,6 +58,14 @@ export function CapacityPanel({ project, readOnly, onChange }: {
             minutes: delivery.dayMinutes === null ? '—' : formatNumber(delivery.dayMinutes, 0),
           })}
         </p>
+        {delivery.sequence.length > 1 && (
+          <p className="mt-1 text-xs text-slate-400">
+            {t('The run follows the optimiser\'s changeover sequence: {sequence}. That sequence pays {saved} minutes less in changeovers than the order the part numbers are listed in.', {
+              sequence: delivery.sequence.join(' ← '),
+              saved: delivery.changeoverSavedMinutes === null ? '—' : formatNumber(delivery.changeoverSavedMinutes, 0),
+            })}
+          </p>
+        )}
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <Field label={t('The run starts on')} hint={t('Working days are counted from this day.')}>
             <input className={`${inputClass} w-44`} type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />

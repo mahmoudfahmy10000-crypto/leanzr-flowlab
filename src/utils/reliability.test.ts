@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { CostingSettings, FlowProject, Task, Workstation } from '../types/flowlab.ts';
-import { inspectionPoints, reliabilityPlan } from './reliability.ts';
+import { inspectionPoints, lineAvailability, reliabilityPlan } from './reliability.ts';
 
 const stations: Workstation[] = [
   { id: 's1', code: 'ST-01', name: 'تجميع', operatorCount: 2, mtbfHours: 40, mttrMinutes: 60 },
@@ -63,4 +63,33 @@ test('a line with no inspection point says so', () => {
   const { points, flags } = inspectionPoints(bare);
   assert.equal(points.length, 0);
   assert.ok(flags.includes('no_inspection_point'));
+});
+
+test('the line availability multiplies the stations that recorded figures, and names the rest', () => {
+  const { factor, included, excluded } = lineAvailability(project);
+  // 40 hours between breakdowns and an hour to repair is 2400/2460.
+  assert.deepEqual(included, ['ST-01']);
+  assert.deepEqual(excluded, ['ST-02']);
+  assert.ok(factor !== null && Math.abs(factor - (2400 / 2460)) < 1e-9);
+});
+
+test('a line with no breakdown figures anywhere has no availability at all', () => {
+  const bare = { ...project, stations: stations.map((station) => ({ ...station, mtbfHours: undefined, mttrMinutes: undefined })) };
+  const { factor, included, excluded } = lineAvailability(bare);
+  assert.equal(factor, null, 'no factor rather than a free 100%');
+  assert.equal(included.length, 0);
+  assert.deepEqual(excluded, ['ST-01', 'ST-02']);
+});
+
+test('two recorded stations multiply, because the line stops when either stops', () => {
+  const both = {
+    ...project,
+    stations: [
+      { ...stations[0], mtbfHours: 40, mttrMinutes: 60 },
+      { ...stations[1], mtbfHours: 20, mttrMinutes: 60 },
+    ],
+  };
+  const { factor, excluded } = lineAvailability(both);
+  assert.deepEqual(excluded, []);
+  assert.ok(factor !== null && Math.abs(factor - (2400 / 2460) * (1200 / 1260)) < 1e-9);
 });

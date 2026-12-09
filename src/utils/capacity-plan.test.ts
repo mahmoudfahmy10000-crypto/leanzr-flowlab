@@ -32,21 +32,27 @@ const project = (over: Partial<FlowProject> = {}): FlowProject => ({
 // Sunday, so the first working day of the week.
 const start = new Date('2026-12-06T00:00:00Z');
 
-test('the run is sized on one period of demand, split by each model share', () => {
-  const { plan, runUnits, perHour, dayMinutes } = deliveryPlan(project(), start);
+test('the run is sized on one period of demand, split by each model share, in the optimiser order', () => {
+  const delivery = deliveryPlan(project(), start);
+  const { plan, runUnits, perHour, dayMinutes } = delivery;
   assert.equal(runUnits, 480);
   // The bottleneck is ST-01 at 30 s, so 120 pieces an hour.
   assert.equal(perHour, 120);
   // 480 minutes scheduled less the hour of planned downtime.
   assert.equal(dayMinutes, 420);
-  assert.equal(plan.steps[0].units, 288, '60% of the period demand');
-  assert.equal(plan.steps[1].units, 192);
-  // 288 pieces at two a minute is 144 minutes, then a 60-minute changeover and 96 more minutes:
+  // The optimiser runs the longest changeover first, where it is free: MOD-B (60 minutes) then MOD-A.
+  assert.deepEqual(delivery.sequence, ['موديل ب', 'موديل أ']);
+  assert.equal(delivery.changeoverSavedMinutes, 60, 'the optimiser order pays one changeover less than the list order');
+  assert.equal(plan.steps[0].name, 'موديل ب');
+  assert.equal(plan.steps[0].units, 192, '40% of the period demand');
+  assert.equal(plan.steps[1].units, 288, '60% of the period demand');
+  // 192 pieces at two a minute is 96 minutes, then a 60-minute changeover and 144 more minutes:
   // the whole run fits the first working day's 420 minutes.
+  assert.equal(plan.steps[0].changeoverMinutes, 0, 'the model that runs first pays no changeover');
+  assert.equal(plan.steps[1].changeoverMinutes, 0, 'and the optimiser put the free model second, so no changeover is paid at all');
   assert.equal(plan.steps[0].finishDate, '2026-12-06');
-  assert.equal(plan.steps[1].startDate, '2026-12-06', 'the second model starts the same day');
   assert.equal(plan.steps[1].finishDate, '2026-12-06');
-  assert.equal(plan.totalMinutes, 144 + 60 + 96);
+  assert.equal(plan.totalMinutes, 96 + 144);
   assert.equal(plan.daysNeeded, 1);
 });
 
@@ -56,7 +62,12 @@ test('a due date the run cannot reach is reported late in working days, not hidd
   const shortDay = project({ models: tight });
   shortDay.operatingParams = { ...shortDay.operatingParams, shiftLengthsMinutes: [240], plannedDowntimeMinutesPerShift: 60 };
   const { plan } = deliveryPlan(shortDay, start);
-  assert.deepEqual(plan.lateModels, ['موديل ب']);
+  // 180 minutes a day: MOD-B's 96 minutes fit, then MOD-A's 60-minute changeover and 144 minutes
+  // spill into the next working day, and its due date is the start day.
+  assert.equal(plan.steps[0].finishDate, '2026-12-06');
+  assert.equal(plan.steps[1].name, 'موديل أ');
+  assert.equal(plan.steps[1].finishDate, '2026-12-07');
+  assert.deepEqual(plan.lateModels, ['موديل أ']);
   assert.equal(plan.steps[1].daysAgainstDue, 1);
   assert.ok(plan.flags.includes('late_against_due_date'));
 });
@@ -66,8 +77,9 @@ test('a part number with no due date is named instead of treated as on time', ()
   const { plan, modelsWithoutDueDate, flags } = deliveryPlan(project({ models: partial }), start);
   assert.deepEqual(modelsWithoutDueDate, ['موديل أ']);
   assert.ok(flags.includes('models_without_due_date'));
-  assert.equal(plan.steps[0].late, null, 'nothing is claimed about a date nobody recorded');
-  assert.equal(plan.steps[0].finishDate, '2026-12-06', 'but the finish day is still computed');
+  const withoutDate = plan.steps.find((step) => step.name === 'موديل أ');
+  assert.equal(withoutDate?.late, null, 'nothing is claimed about a date nobody recorded');
+  assert.equal(withoutDate?.finishDate, '2026-12-06', 'but the finish day is still computed');
 });
 
 test('with no shift length recorded there is no day to schedule into', () => {
@@ -76,7 +88,7 @@ test('with no shift length recorded there is no day to schedule into', () => {
   assert.equal(availableMinutesPerDay(bare.operatingParams), null);
   const { plan, dayMinutes } = deliveryPlan(bare, start);
   assert.equal(dayMinutes, null);
-  assert.equal(plan.steps[0].finishDate, null, 'no date is promised on an unknown day length');
+  assert.ok(plan.steps.every((step) => step.finishDate === null), 'no date is promised on an unknown day length');
   assert.ok(plan.flags.includes('no_day_minutes'));
 });
 

@@ -8,6 +8,8 @@ import { Banner, buttonClass, ghostButtonClass, LanguageToggle, Spinner } from '
 import { absencePlan, evaluateProject } from '../utils/evaluate.ts';
 import { absenceSentence } from '../components/AbsencePanel.tsx';
 import { minuteLabel, recordedShifts, shiftCapacity, shiftWindow } from '../utils/shifts.ts';
+import { lineAvailability } from '../utils/reliability.ts';
+import { promisedShift } from '../utils/promised-shift.ts';
 import { stationPeopleFor } from '../utils/evaluate.ts';
 import { deviationOf } from '../utils/loss-report.ts';
 import { signedText } from '../utils/format.ts';
@@ -72,6 +74,17 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
     });
   };
   const { plan, planUnitsPerShift, nowUnitsPerShift, lostUnits, recoveryMinutes, metrics } = result;
+  // The promise the plant can keep is the nominal plan less the time its stations stand still. The
+  // factor covers only the stations that recorded breakdown figures, and the card says which ones did not.
+  const availability = lineAvailability(project);
+  const afterAvailability = (value: number | null) => (value === null || availability.factor === null
+    ? null : Math.floor(value * availability.factor));
+  // The cards have to add up on screen, so the loss and the recovery time are measured against the
+  // promise after availability rather than against the nominal plan.
+  const promised = promisedShift({
+    planUnitsPerShift, nowUnitsPerShift, lostUnits, recoveryMinutes,
+    lineCycleSeconds: plan.after.lineCycle, factor: availability.factor,
+  });
   const unknownStations = plan.after.unknownStations;
   const uncovered = plan.changes.flatMap((change) => change.uncovered.map((entry) => ({ ...entry, stationCode: change.stationCode })));
 
@@ -218,7 +231,7 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
         </section>
 
         <Banner tone={tone as 'ok' | 'warn' | 'danger'}>
-          <p className="text-lg leading-relaxed">{absenceSentence(plan, t, formatNumber)}</p>
+          <p className="text-lg leading-relaxed">{absenceSentence(plan, t, formatNumber, availability.factor)}</p>
         </Banner>
 
         {mix && (
@@ -238,14 +251,27 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
 
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
-            { label: t('Planned output per shift'), value: planUnitsPerShift === null ? '—' : formatNumber(Math.floor(planUnitsPerShift), 0) },
-            { label: t('Output now per shift'), value: nowUnitsPerShift === null ? '—' : formatNumber(Math.floor(nowUnitsPerShift), 0) },
-            { label: t('Units lost'), value: lostUnits === null ? '—' : formatNumber(Math.floor(lostUnits), 0) },
-            { label: t('Minutes to recover the plan'), value: recoveryMinutes === null ? '—' : formatNumber(Math.ceil(recoveryMinutes), 0) },
+            {
+              label: t('Planned output per shift'),
+              value: promised.plan === null ? '—' : formatNumber(promised.plan, 0),
+              note: availability.factor === null
+                ? undefined
+                : t('after availability {percent}% (nominal {nominal}, {moved} units)', {
+                  percent: formatNumber(availability.factor * 100, 1),
+                  nominal: planUnitsPerShift === null ? '—' : formatNumber(Math.floor(planUnitsPerShift), 0),
+                  // How far the promise moved, so the shift leader sees the deduction and not just the result.
+                  moved: planUnitsPerShift === null || promised.plan === null
+                    ? '—' : signedText(promised.plan - Math.floor(planUnitsPerShift), formatNumber),
+                }),
+            },
+            { label: t('Output now per shift'), value: promised.now === null ? '—' : formatNumber(promised.now, 0) },
+            { label: t('Units lost'), value: promised.lost === null ? '—' : formatNumber(promised.lost, 0) },
+            { label: t('Minutes to recover the plan'), value: promised.recoveryMinutes === null ? '—' : formatNumber(promised.recoveryMinutes, 0) },
           ].map((card) => (
             <div key={card.label} className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
               <div className="text-xs text-slate-400">{card.label}</div>
               <div className="text-2xl font-bold tabular-nums">{card.value}</div>
+              {'note' in card && card.note && <div className="mt-1 text-[10px] text-slate-500">{card.note}</div>}
             </div>
           ))}
         </section>
@@ -349,7 +375,10 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
               } : undefined}
               rows={rows}
               takt={metrics.taktTimeSeconds > 0 ? metrics.taktTimeSeconds : null}
-              outputPerShift={nowUnitsPerShift}
+              outputPerShift={promised.now ?? nowUnitsPerShift}
+              nominalOutput={nowUnitsPerShift}
+              availabilityPercent={availability.factor === null ? null : availability.factor * 100}
+              availabilityExcluded={availability.excluded}
               note={state.offline ? t('Showing the last plan saved on this device') : undefined}
             />
           </section>

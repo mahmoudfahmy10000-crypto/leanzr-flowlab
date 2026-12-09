@@ -61,10 +61,11 @@ test('the schedule is shown in Arabic, with the engine rate and the run volume',
 });
 
 test('a part number that misses its due date is called out, and one that beats it says so', () => {
-  const html = render(shortDay({ models: [{ ...models[0], dueDate: '2026-12-20' }, { ...models[1], dueDate: '2026-12-09' }] }));
-  assert.match(html, /متأخر عن ميعاد التسليم: MOD-B/, 'the red banner names the late part number');
+  // The optimiser runs MOD-B first, so MOD-A is the one that spills into the next day.
+  const html = render(shortDay({ models: [{ ...models[0], dueDate: '2026-12-09' }, { ...models[1], dueDate: '2026-12-20' }] }));
+  assert.match(html, /متأخر عن ميعاد التسليم: MOD-A/, 'the red banner names the late part number');
   assert.match(html, /متأخر ١ يوم شغل/);
-  assert.match(html, /قبل الميعاد بـ/, 'the early one is stated as early, not left blank');
+  assert.match(html, /قبل الميعاد بـ ٧ يوم شغل/, 'the one that beats its date says by how much');
 });
 
 test('with no cycle time the days are dashes and the screen says why', () => {

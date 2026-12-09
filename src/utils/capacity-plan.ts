@@ -11,6 +11,7 @@ import type { FlowProject } from '../types/flowlab.ts';
 import { evaluateProject } from './evaluate.ts';
 import { availableMinutesPerDay, stationsWithoutRate } from './shifts.ts';
 import { finiteCapacity, ordersFromModels, type CapacityPlan } from './finite-capacity.ts';
+import { changeoverPlan } from './changeover.ts';
 
 export interface DeliveryPlan {
   plan: CapacityPlan;
@@ -24,6 +25,10 @@ export interface DeliveryPlan {
   modelsWithoutDueDate: string[];
   /** Station codes with no performance rate, whose times are therefore nominal. */
   stationsWithoutRate: string[];
+  /** The order the models run in: the optimiser's, to pay the least changeover time. */
+  sequence: string[];
+  /** Minutes the optimiser's sequence saves over the order the part numbers are listed in. */
+  changeoverSavedMinutes: number | null;
   flags: string[];
 }
 
@@ -42,7 +47,16 @@ export function deliveryPlan(project: FlowProject, start: Date = new Date()): De
   const dayMinutes = availableMinutesPerDay(project.operatingParams);
   const runUnits = runUnitsOf(project);
   const models = project.models ?? [];
-  const orders = ordersFromModels(models, runUnits);
+  // The run follows the optimiser's changeover sequence, not the order the part numbers happen to be
+  // listed in: the sequence is a decision the plant can act on, the list order is not.
+  const changeover = changeoverPlan({
+    models,
+    perHour,
+    availableSecondsPerShift: (dayMinutes ?? 0) * 60,
+  });
+  const byId = new Map(models.map((model) => [model.id, model]));
+  const sequenced = changeover.order.map((step) => byId.get(step.modelId)).filter((model): model is NonNullable<typeof model> => Boolean(model));
+  const orders = ordersFromModels(sequenced, runUnits);
   const plan = finiteCapacity({ orders, perHour, dayMinutes, calendar: project.calendar ?? null, start });
   const modelsWithoutDueDate = models.filter((model) => !model.dueDate).map((model) => model.name);
   const noRate = stationsWithoutRate(project.stations);
@@ -50,5 +64,10 @@ export function deliveryPlan(project: FlowProject, start: Date = new Date()): De
   if (modelsWithoutDueDate.length) flags.push('models_without_due_date');
   if (noRate.length) flags.push('stations_without_rate');
   if (metrics.assessment.status !== 'valid') flags.push('balance_not_valid');
-  return { plan, perHour, dayMinutes, runUnits, modelsWithoutDueDate, stationsWithoutRate: noRate, flags: [...new Set(flags)] };
+  return {
+    plan, perHour, dayMinutes, runUnits, modelsWithoutDueDate, stationsWithoutRate: noRate,
+    sequence: sequenced.map((model) => model.name),
+    changeoverSavedMinutes: changeover.savedMinutes,
+    flags: [...new Set(flags)],
+  };
 }

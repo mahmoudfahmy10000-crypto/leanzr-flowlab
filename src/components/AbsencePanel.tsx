@@ -2,6 +2,7 @@
 import React, { useMemo, useState } from 'react';
 import type { FlowProject } from '../types/flowlab.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { lineAvailability } from '../utils/reliability.ts';
 import { Banner, buttonClass, ghostButtonClass } from './Shell.tsx';
 import { absencePlan } from '../utils/evaluate.ts';
 
@@ -18,8 +19,15 @@ export function absenceSentence(
   t: (key: string, params?: Record<string, string | number>) => string,
   /** The reader's number format, so an Arabic sentence carries Arabic-Indic digits. */
   format: Formatter = plain,
+  /**
+   * The line's availability, when the plant recorded breakdown figures. Every capacity figure in the
+   * sentence is then the promise after availability, the same number the plan cards show: two figures
+   * on one screen that disagree is the defect this parameter exists to prevent.
+   */
+  availability: number | null = null,
 ): string {
-  const formatCount = (value: number): string => format(Math.floor(value), 0);
+  const promised = (value: number): number => (availability === null ? value : value * availability);
+  const formatCount = (value: number): string => format(Math.floor(promised(value)), 0);
   const filled = plan.changes.flatMap((change) => change.filled.map((fill) => ({ ...fill, stationCode: change.stationCode })));
   const uncovered = plan.changes.flatMap((change) => change.uncovered.map((entry) => ({ ...entry, stationCode: change.stationCode })));
   const shortStations = plan.changes.filter((change) => change.shortStaffed);
@@ -137,7 +145,7 @@ export function AbsencePanel({ project, readOnly, onApply }: {
       </section>
 
       <Banner tone={tone as 'ok' | 'warn' | 'danger'}>
-        <p className="text-base leading-relaxed">{absenceSentence(plan, t, formatNumber)}</p>
+        <p className="text-base leading-relaxed">{absenceSentence(plan, t, formatNumber, lineAvailability(project).factor)}</p>
       </Banner>
 
       <section className="grid gap-3 sm:grid-cols-4">

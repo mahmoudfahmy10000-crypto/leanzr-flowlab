@@ -110,3 +110,31 @@ export function reliabilityPlan(project: FlowProject): ReliabilityPlan {
     flags,
   };
 }
+
+/**
+ * The line's availability, from the stations that recorded their breakdown figures.
+ *
+ * A line stops when any of its stations stops, so the recorded stations' availabilities multiply.
+ * A station with no figures is not assumed to be perfect: it is named, and the factor covers only
+ * the stations that were recorded, which the screen has to say.
+ */
+export function lineAvailability(project: FlowProject): {
+  factor: number | null;
+  included: string[];
+  excluded: string[];
+} {
+  const included: string[] = [];
+  const excluded: string[] = [];
+  let factor = 1;
+  for (const station of project.stations) {
+    const mtbf = positive(station.mtbfHours);
+    const mttr = positive(station.mttrMinutes);
+    if (mtbf === null || mttr === null) {
+      excluded.push(station.code);
+      continue;
+    }
+    included.push(station.code);
+    factor *= (mtbf * 60) / (mtbf * 60 + mttr);
+  }
+  return { factor: included.length ? factor : null, included, excluded };
+}
