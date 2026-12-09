@@ -119,6 +119,8 @@ export const ar: Record<string, string> = {
   "Each station load is the time every model spends there, weighted by that model's share of the volume. The weighted row is what limits output; the rows above it are what each model alone would see.": 'حمل كل محطة هو الوقت اللي كل موديل بيقضيه فيها، مضروب في نصيبه من الحجم. السطر الأخير هو اللي بيحدد الإنتاج، والسطور اللي فوقه بتوريك كل موديل لوحده.',
   'Meets target': 'مطابق للهدف',
   'Volume share': 'نصيب الحجم',
+  'Runs in': 'بيتنفذ في',
+  "Untick a part number the step never handles. The optimizer then leaves it out of that model's station time.": 'شيل علامة رقم القطعة اللي الخطوة دي مش بتتعمل فيها. الموازنة بعدها بتشيلها من زمن المحطة في الموديل ده.',
   'Weighted average': 'المتوسط المرجّح',
   'The recorded shares do not add up to 100%; each share is divided by their total.': 'النسب المسجلة مش مجموعها ١٠٠٪؛ كل نسبة بتتقسم على مجموعها.',
   'A model has no recorded share; it is left out of the average rather than counted as zero.': 'فيه موديل من غير نسبة مسجلة؛ بيتشال من المتوسط بدل ما يتحسب صفر.',

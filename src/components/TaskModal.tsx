@@ -71,6 +71,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [zoneId, setZoneId] = useState('');
   const [apartString, setApartString] = useState('');
   const [modelTimes, setModelTimes] = useState<Record<string, string>>({});
+  // The models this step runs in. Empty means every model, which is how every line was recorded
+  // before a step could be routed: a mixed line only needs this when a part skips a step.
+  const [runModels, setRunModels] = useState<string[]>(() => (Array.isArray(task?.modelIds) ? [...task.modelIds] : []));
   const [errors, setErrors] = useState<string[]>([]);
   const [submissionFailed, setSubmissionFailed] = useState(false);
   const fieldId = useId();
@@ -94,6 +97,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setZoneId(task.zoneId ?? '');
       setApartString((task.apartFrom ?? []).map((id) => allTasks.find((entry) => entry.id === id)?.code ?? id).join(', '));
       setModelTimes(Object.fromEntries(Object.entries(task.modelTimes ?? {}).map(([id, value]) => [id, String(value)])));
+      setRunModels(Array.isArray(task.modelIds) ? [...task.modelIds] : []);
     } else {
       // New task defaults
       setCode(nextOperationCode(allTasks));
@@ -150,6 +154,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       zoneId: zoneId.trim() ? zoneId.trim() : null,
       apartFrom: apartCodes.length ? apartCodes : undefined,
       modelTimes: modelTimesFor(models, modelTimes),
+      modelIds: runModels.length > 0 && runModels.length < models.length ? runModels : undefined,
     }, allTasks);
 
     const candidateTasks = task
@@ -353,6 +358,36 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                   </label>
                 ))}
               </div>
+              {models.length > 1 && (
+                <div className="mt-2">
+                  <p className="text-xs font-medium text-slate-300 mb-1">{t('Runs in')}</p>
+                  <div className="flex flex-wrap gap-3">
+                    {models.map((model) => {
+                      const allIds = models.map((entry) => entry.id);
+                      const running = runModels.length === 0 ? allIds : runModels;
+                      const checked = running.includes(model.id);
+                      return (
+                        <label key={model.id} className="flex items-center gap-2 text-xs text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              const next = checked ? running.filter((id) => id !== model.id) : [...running, model.id];
+                              // A step that runs in no model cannot be built; keep at least one.
+                              if (!next.length) return;
+                              setRunModels(next.length === allIds.length ? [] : next);
+                            }}
+                          />
+                          {model.name}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {t("Untick a part number the step never handles. The optimizer then leaves it out of that model's station time.")}
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
