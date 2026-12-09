@@ -239,3 +239,60 @@ test('valid fractional durations and target buffer use the same unclamped contra
   assert.equal(result.assessment.status,'valid');
   assert.equal(result.targetCycleTimeSeconds,4);
 });
+
+// ---- tools and zones as placement constraints
+
+import { calculateLineMetrics as lineMetrics } from './engineering-math.ts';
+import type { OperatingParameters as P3Params, Task as P3Task, Workstation as P3Station } from '../types/flowlab.ts';
+
+const p3Params: P3Params = {
+  demandUnitsPerPeriod: 10, demandPeriodDays: 1, shiftsPerDay: 1, hoursPerShift: 8,
+  plannedDowntimeMinutesPerShift: 0, oeeTargetPercent: 100, targetBufferPercent: 0,
+};
+
+function p3Station(id: string, code: string, capabilities?: string[]): P3Station {
+  return { id, code, name: code, operatorCount: 1, ...(capabilities ? { capabilities } : {}) };
+}
+
+function p3Task(id: string, code: string, stationId: string | null, extra: Partial<P3Task> = {}): P3Task {
+  return {
+    id, code, name: code, duration: 60, category: 'VA', predecessors: [],
+    assignedStationId: stationId, ergonomics: 'low', ...extra,
+  };
+}
+
+test('a step whose tool is not mounted on its station is an infeasible line, not a silent label', () => {
+  const stations = [p3Station('s1', 'ST-01', ['Torque driver']), p3Station('s2', 'ST-02', ['Torque driver', 'Laser fixture'])];
+  const tasks = [p3Task('1', 'OP-010', 's1', { toolsAndFixtures: ['Laser fixture'] }), p3Task('2', 'OP-020', 's2')];
+  const metrics = lineMetrics(stations, tasks, p3Params, {});
+  const reason = metrics.assessment.reasons.find((entry) => entry.code === 'TOOL_MISMATCH');
+  assert.ok(reason, 'the tool mismatch is reported');
+  assert.equal(metrics.assessment.status, 'infeasible');
+  assert.match(reason!.message, /OP-010/);
+  assert.match(reason!.message, /ST-01/);
+  // The same step on a station that mounts the tool is fine.
+  const moved = lineMetrics(stations, [p3Task('1', 'OP-010', 's2', { toolsAndFixtures: ['Laser fixture'] })], p3Params, {});
+  assert.equal(moved.assessment.reasons.some((entry) => entry.code === 'TOOL_MISMATCH'), false);
+});
+
+test('a station that records no capabilities is unknown, never incapable', () => {
+  const stations = [p3Station('s1', 'ST-01')];
+  const tasks = [p3Task('1', 'OP-010', 's1', { toolsAndFixtures: ['Laser fixture'] })];
+  const metrics = lineMetrics(stations, tasks, p3Params, {});
+  assert.equal(metrics.assessment.reasons.some((entry) => entry.code === 'TOOL_MISMATCH'), false);
+});
+
+test('a zone split across two stations is reported by the engine', () => {
+  const stations = [p3Station('s1', 'ST-01'), p3Station('s2', 'ST-02')];
+  const split = [p3Task('1', 'OP-010', 's1', { zoneId: 'weld' }), p3Task('2', 'OP-020', 's2', { zoneId: 'weld' })];
+  const metrics = lineMetrics(stations, split, p3Params, {});
+  const reason = metrics.assessment.reasons.find((entry) => entry.code === 'ZONE_SPLIT');
+  assert.ok(reason, 'the split zone is reported');
+  assert.equal(metrics.assessment.status, 'infeasible');
+  assert.match(reason!.message, /weld/);
+  assert.match(reason!.message, /ST-01/);
+  assert.match(reason!.message, /ST-02/);
+  // One zone on one station is the normal case and reports nothing.
+  const together = [p3Task('1', 'OP-010', 's1', { zoneId: 'weld' }), p3Task('2', 'OP-020', 's1', { zoneId: 'weld' })];
+  assert.equal(lineMetrics(stations, together, p3Params, {}).assessment.reasons.some((entry) => entry.code === 'ZONE_SPLIT'), false);
+});

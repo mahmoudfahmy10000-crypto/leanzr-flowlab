@@ -9,7 +9,7 @@ import { tr } from '../i18n/index.tsx';
 
 export interface ConstraintBlock {
   taskId: string;
-  code: 'pinned_conflict' | 'no_station' | 'skill' | 'apart' | 'zone' | 'side' | 'capability';
+  code: 'pinned_conflict' | 'no_station' | 'skill' | 'apart' | 'zone' | 'side' | 'capability' | 'tool';
   message: string;
 }
 
@@ -106,6 +106,20 @@ export function stationRefusal(unit: Unit, station: Workstation, placed: Map<str
         taskId: member.id,
         code: 'capability',
         message: tr('{task} requires equipment or utilities ({needs}) not mounted on {station}.', { task: member.code, needs: (member.requiredCapabilities ?? []).join('، '), station: station.code }),
+      };
+    }
+  }
+  // The tools a step needs have to be mounted on the station that takes it: the same rule the
+  // engine reports, so the optimizer cannot place work where the board would refuse it.
+  for (const member of unit.members) {
+    // The refusal names the tool as the line records it, not in the lower case it is compared in.
+    const missing = (member.toolsAndFixtures ?? []).map((tool) => tool.trim()).filter(Boolean)
+      .filter((tool) => stationCaps.length > 0 && !stationCaps.includes(tool.toLocaleLowerCase()));
+    if (missing.length) {
+      return {
+        taskId: member.id,
+        code: 'tool',
+        message: tr('{task} needs {tools}, which {station} does not have mounted.', { task: member.code, tools: missing.join('، '), station: station.code }),
       };
     }
   }

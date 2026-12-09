@@ -161,6 +161,34 @@ export function calculateLineMetrics(
     if (station.maxWorkplaceCapacity !== undefined && station.operatorCount > station.maxWorkplaceCapacity) reasons.push({code:'WORKPLACE_CAPACITY',status:'infeasible',message:tr('{code} exceeds its workplace operator capacity of {capacity}.', { code: station.code, capacity: station.maxWorkplaceCapacity })});
   }
   for (const error of precedenceErrors) reasons.push({code:'PRECEDENCE_ORDER',status:'infeasible',message:error.message});
+  // Tools and zones are placement facts, not labels. A step whose tool is not mounted on the
+  // station it stands on, or a zone split across two stations, is an infeasible line and is
+  // reported like any other infeasibility. A station with no recorded tools is unknown, not
+  // incapable, so a line recorded before tools were filled in is never refused on a guess.
+  const stationById = new Map(stations.map(station => [station.id, station]));
+  const missingTool = tasks.find(task => {
+    if (!task.assignedStationId) return false;
+    const mounted = (stationById.get(task.assignedStationId)?.capabilities ?? [])
+      .map(tool => tool.trim().toLocaleLowerCase()).filter(Boolean);
+    const needs = (task.toolsAndFixtures ?? []).map(tool => tool.trim().toLocaleLowerCase()).filter(Boolean);
+    // A station with no recorded capabilities is unknown, not incapable: nothing is refused on a guess.
+    return mounted.length > 0 && needs.some(tool => !mounted.includes(tool));
+  });
+  if (missingTool) {
+    const station = stationById.get(missingTool.assignedStationId as string);
+    const mounted = (station?.capabilities ?? []).map(tool => tool.trim().toLocaleLowerCase()).filter(Boolean);
+    const missing = (missingTool.toolsAndFixtures ?? []).filter(tool => !mounted.includes(tool.trim().toLocaleLowerCase()));
+    reasons.push({code:'TOOL_MISMATCH',status:'infeasible',message:tr('{task} needs {tools}, which {station} does not have mounted. Mount the tool there or move the step to a station that has it.', { task: missingTool.code, tools: missing.join('، '), station: station?.code ?? '' })});
+  }
+  const zoneStations = new Map<string, Set<string>>();
+  for (const task of tasks) {
+    if (!task.zoneId || !task.assignedStationId) continue;
+    const seen = zoneStations.get(task.zoneId) ?? new Set<string>();
+    seen.add(task.assignedStationId);
+    zoneStations.set(task.zoneId, seen);
+  }
+  const splitZone = [...zoneStations.entries()].find(([, stationIds]) => stationIds.size > 1);
+  if (splitZone) reasons.push({code:'ZONE_SPLIT',status:'infeasible',message:tr('Zone {zone} stands on more than one station ({stations}). A zone is one work area on the product: its steps stay on one station.', { zone: splitZone[0], stations: [...splitZone[1]].map(id => stationById.get(id)?.code ?? id).join('، ') })});
   if (bottleneckCycleTime > taktTimeSeconds) reasons.push({code:'OVER_TAKT',status:'infeasible',message:tr('Bottleneck {cycle}s exceeds customer takt {takt}s. Reduce work or revise the operating plan.', { cycle: bottleneckCycleTime.toFixed(1), takt: taktTimeSeconds.toFixed(1) })});
   const status = (['invalid', 'incomplete', 'unsupported', 'infeasible'] as const).find(candidate => reasons.some(reason => reason.status === candidate)) ?? 'valid';
   // Divide before multiplying to keep representable percentage outputs finite.

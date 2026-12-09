@@ -35,6 +35,10 @@ export const ar: Record<string, string> = {
   'RPW then leveling': 'RPW وبعده موازنة',
   'LPT then leveling': 'LPT وبعده موازنة',
   'RPW packed at {percent}% of the target': 'RPW بتوزيع على {percent}% من التارجت',
+  // ---- tools and zones as placement constraints
+  '{task} needs {tools}, which {station} does not have mounted. Mount the tool there or move the step to a station that has it.': '{task} محتاج {tools}، و{station} مش مركّبة عليها. ركّب العدة هناك أو انقل الخطوة لمحطة فيها العدة.',
+  '{task} needs {tools}, which {station} does not have mounted.': '{task} محتاج {tools}، و{station} مش مركّبة عليها.',
+  'Zone {zone} stands on more than one station ({stations}). A zone is one work area on the product: its steps stay on one station.': 'المنطقة {zone} واقفة على أكتر من محطة ({stations}). المنطقة مساحة شغل واحدة على المنتج: خطواتها تفضل على محطة واحدة.',
   // ---- sharing
   'Share with somebody outside this factory': 'شارك الخط مع حد بره المصنع',
   'Share': 'شارك',

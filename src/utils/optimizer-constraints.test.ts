@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runRPWOptimization, runSmoothnessLeveling } from './line-balancing-optimizer.ts';
 import type { Task, Workstation } from '../types/flowlab.ts';
+import { stationRefusal } from './optimizer-constraints.ts';
 
 const task = (id: string, duration: number, station: string | null = null, extra: Partial<Task> = {}): Task => ({
   id, code: `OP-${id}`, name: `Task ${id}`, duration, category: 'VA', predecessors: [],
@@ -75,4 +76,25 @@ test('leveling refuses to split a zone across stations', () => {
   ];
   const result = runSmoothnessLeveling(stations, tasks, 100);
   assert.equal(stationOf(result.tasks, 'A'), stationOf(result.tasks, 'B'));
+});
+
+test('the optimizer refuses a station that does not mount the tool the step needs', () => {
+  const station: Workstation = { id: 's1', code: 'ST-01', name: 'ST-01', operatorCount: 1, capabilities: ['Torque driver'] };
+  const needsLaser: Task = {
+    id: '1', code: 'OP-010', name: 'OP-010', duration: 60, category: 'VA', predecessors: [],
+    assignedStationId: null, ergonomics: 'low', toolsAndFixtures: ['Laser fixture'],
+  };
+  const refusal = stationRefusal(
+    { id: '1', duration: 60, members: [needsLaser], predecessors: [], pinnedStationId: null },
+    station, new Map(), [needsLaser],
+  );
+  assert.equal(refusal?.code, 'tool');
+  assert.match(refusal!.message, /Laser fixture/);
+  assert.match(refusal!.message, /ST-01/);
+  // A station that records no capabilities is unknown, so the move is allowed.
+  const silent: Workstation = { id: 's2', code: 'ST-02', name: 'ST-02', operatorCount: 1 };
+  assert.equal(stationRefusal(
+    { id: '1', duration: 60, members: [needsLaser], predecessors: [], pinnedStationId: null },
+    silent, new Map(), [needsLaser],
+  ), null);
 });
