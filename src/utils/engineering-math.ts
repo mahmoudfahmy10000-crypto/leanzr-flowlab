@@ -52,8 +52,8 @@ export function validatePrecedence(tasks: Task[], stations: Workstation[]): Line
         errors.push({
           taskId: task.id, taskCode: task.code, predecessorId, predecessorCode: predecessor.code,
           message: predecessorIndex === undefined
-            ? `Task ${task.code} requires unassigned prerequisite ${predecessor.code}. Assign the prerequisite first.`
-            : `Sequence violation: ${task.code} is before prerequisite ${predecessor.code}. Move the prerequisite to an earlier or equal station.`,
+            ? tr('Task {task} requires unassigned prerequisite {before}. Assign the prerequisite first.', { task: task.code, before: predecessor.code })
+            : tr('Sequence violation: {task} is before prerequisite {before}. Move the prerequisite to an earlier or equal station.', { task: task.code, before: predecessor.code }),
         });
       }
     }

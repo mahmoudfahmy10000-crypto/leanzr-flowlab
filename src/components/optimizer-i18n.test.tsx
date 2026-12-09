@@ -61,8 +61,7 @@ test('the English dialog still shows the English labels', () => {
   assert.match(html, /Customer Takt \(/);
 });
 
-test('the proposal sentence is translated, not glued English', () => {
-  const metrics = calculateLineMetrics(stations, tasks, params);
+test('the proposal sentence is translated, not glued English', () => {  const metrics = calculateLineMetrics(stations, tasks, params);
   const result = runRPWOptimization(tasks, metrics.taktTimeSeconds, stations);
   setActiveLocale('ar');
   try {
@@ -73,4 +72,25 @@ test('the proposal sentence is translated, not glued English', () => {
     setActiveLocale('en');
   }
   assert.match(result.summary, /proposal:/, 'English stays the source language');
+});
+
+test('a precedence complaint is Arabic in Arabic, English in English', () => {
+  const reversedStations: Workstation[] = [
+    { id: 'st-1', code: 'ST-01', name: 'قص', operatorCount: 1 },
+    { id: 'st-2', code: 'ST-02', name: 'لحام', operatorCount: 1 },
+  ];
+  const reversed: Task[] = [
+    { ...tasks[0], assignedStationId: 'st-2' },
+    { ...tasks[1], assignedStationId: 'st-1' },
+  ];
+  const english = calculateLineMetrics(reversedStations, reversed, params).assessment.reasons.map((reason) => reason.message).join(' | ');
+  assert.match(english, /Sequence violation/, 'English stays the source language');
+  setActiveLocale('ar');
+  try {
+    const arabic = calculateLineMetrics(reversedStations, reversed, params).assessment.reasons.map((reason) => reason.message).join(' | ');
+    assert.doesNotMatch(arabic, /Sequence violation/, `the dialog would show English inside an Arabic screen: ${arabic}`);
+    assert.match(arabic, /تسلسل غلط/);
+  } finally {
+    setActiveLocale('en');
+  }
 });

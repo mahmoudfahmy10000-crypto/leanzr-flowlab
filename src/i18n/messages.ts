@@ -560,6 +560,8 @@ export const ar: Record<string, string> = {
   'Today the line makes {units} units instead of {planned}.': 'النهاردة الخط هيعمل {units} وحدة بدل {planned}.',
   'The output cannot be computed until the missing data is recorded.': 'الناتج مش هيتحسب غير لما البيانات الناقصة تتسجل.',
   'The line cannot run as planned until somebody stands there.': 'الخط مش هيمشي زي المخطط غير لما حد يقف عليها.',
+  'Sequence violation: {task} is before prerequisite {before}. Move the prerequisite to an earlier or equal station.': 'تسلسل غلط: {task} قبل {before} اللي لازم تكون قبلها. حرّك العملية اللي قبلها لمحطة أبكر أو نفس المحطة.',
+  'Task {task} requires unassigned prerequisite {before}. Assign the prerequisite first.': '{task} محتاجة {before} وقبلها مش متعينة على محطة. عيّن اللي قبلها الأول.',
   'Add Task': 'إضافة مهمة',
   'Add Workstation': 'إضافة محطة',
   'All tasks assigned': 'كل المهام موزّعة',
