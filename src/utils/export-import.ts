@@ -3,14 +3,14 @@ import type { Task, Workstation, TaskCategory, ErgonomicRating, ProductModel } f
 import { validateLineModel, validateProject } from './project-validation.ts';
 import { readXlsx, type ReadCell } from './xlsx-read.ts';
 
-const CSV_HEADERS = ['Code', 'Name', 'Duration_s', 'Category', 'Station_Code', 'Predecessors', 'Ergonomics', 'Description', 'Required_Skills', 'Tools_And_Fixtures', 'Kind', 'Fixed', 'Zone', 'Apart_From', 'Models', 'Station_Department'];
+const CSV_HEADERS = ['Code', 'Name', 'Duration_s', 'Category', 'Station_Code', 'Predecessors', 'Ergonomics', 'Description', 'Required_Skills', 'Tools_And_Fixtures', 'Kind', 'Fixed', 'Zone', 'Apart_From', 'Models', 'Station_Department', 'Material_Per_Unit'];
 
 /** A blank template an engineer can fill in Excel and import back. */
 export function taskImportTemplate(): string {
   const header = CSV_HEADERS.join(',');
   const rows = [
-    ['OP-010', 'قص الخامة', '42', 'VA', 'ST-01', '', 'low', '', '', '', 'manual', 'no', '', '', '', ''],
-    ['OP-020', 'لحام النقاط', '55', 'VA', 'ST-02', 'OP-010', 'low', '', '["welding"]', '["fixture-1"]', 'machine', 'yes', 'WELD', '', '', ''],
+    ['OP-010', 'قص الخامة', '42', 'VA', 'ST-01', '', 'low', '', '', '', 'manual', 'no', '', '', '', '', '1'],
+    ['OP-020', 'لحام النقاط', '55', 'VA', 'ST-02', 'OP-010', 'low', '', '["welding"]', '["fixture-1"]', 'machine', 'yes', 'WELD', '', '', '', '2'],
   ];
   return [header, ...rows.map((row) => row.map(escapeCSV).join(','))].join('\r\n');
 }
@@ -43,6 +43,8 @@ export function exportTasksToCSV(tasks: Task[], stations: Workstation[], models:
     (task.modelIds ?? []).map(id => modelName.get(id) ?? id).join(';'),
     // The station's department travels with the sheet so the crew model survives the round trip.
     task.assignedStationId ? (stationDepartment.get(task.assignedStationId) ?? '') : '',
+    // What the step consumes of raw material for one piece, so the material requirement survives the trip.
+    task.materialPerUnit === undefined ? '' : task.materialPerUnit,
   ].map(escapeCSV).join(','));
   return [CSV_HEADERS.join(','), ...rows].join('\r\n');
 }
@@ -114,7 +116,7 @@ function parseCSVRecords(text: string): { records: CSVRecord[]; errors: string[]
   return { records, errors: [] };
 }
 
-type CSVColumn = 'code' | 'name' | 'duration' | 'category' | 'station' | 'predecessors' | 'ergonomics' | 'description' | 'skills' | 'tools' | 'kind' | 'fixed' | 'zone' | 'apart' | 'models' | 'station_department';
+type CSVColumn = 'code' | 'name' | 'duration' | 'category' | 'station' | 'predecessors' | 'ergonomics' | 'description' | 'skills' | 'tools' | 'kind' | 'fixed' | 'zone' | 'apart' | 'models' | 'station_department' | 'material';
 const HEADER_FIELDS: Record<string, CSVColumn> = {
   code: 'code', name: 'name', duration_s: 'duration', duration: 'duration',
   category: 'category', station_code: 'station', station: 'station', predecessors: 'predecessors',
@@ -123,6 +125,7 @@ const HEADER_FIELDS: Record<string, CSVColumn> = {
   kind: 'kind', fixed: 'fixed', zone: 'zone', apart_from: 'apart', apart: 'apart',
   models: 'models', model_ids: 'models', part_numbers: 'models',
   station_department: 'station_department', department: 'station_department',
+  material_per_unit: 'material', material: 'material',
 };
 let importSequence = 0;
 const newTaskId = (): string => `imported-task-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${++importSequence}-${Math.random().toString(36).slice(2)}`}`;
@@ -227,6 +230,15 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
       else if (routed.length === models.length) task.modelIds = undefined;
     } else if (modelsText && !models.length) {
       errors.push(`Row ${line}: Models names part numbers, but this line has none recorded. Add the models or clear the column.`);
+    }
+    const materialText = get('material').trim();
+    if (materialText) {
+      const value = Number(materialText);
+      if (!Number.isFinite(value) || value <= 0) {
+        errors.push(`Row ${line}: Material_Per_Unit must be a number greater than zero, or blank.`);
+      } else {
+        task.materialPerUnit = value;
+      }
     }
     const apartText = get('apart').trim();
     const departmentText = get('station_department').trim();

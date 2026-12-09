@@ -104,7 +104,7 @@ test('a routed step is exported as part numbers and imported back to the same ro
     { id: 't-2', code: 'OP-020', name: 'لحام', duration: 30, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'low' },
   ];
   const csv = exportTasksToCSV(tasks, stations, routeModels);
-  assert.match(csv.split('\r\n')[0], /Models,Station_Department$/, 'the header carries the routing and department columns');
+  assert.match(csv.split('\r\n')[0], /Models,Station_Department,Material_Per_Unit$/, 'the header carries the routing, department and material columns');
   assert.match(csv, /موديل أ/, 'the route is written as a part number, not an id');
   const back = parseTasksCSV(csv, stations, routeModels);
   assert.deepEqual(back.errors, []);
@@ -127,4 +127,21 @@ test('a step routed to every model imports as a step with no route recorded', ()
   const back = parseTasksCSV(csv, stations, routeModels);
   assert.deepEqual(back.errors, []);
   assert.equal(back.tasks[0].modelIds, undefined);
+});
+
+test('material per piece survives the sheet round trip, and a bad figure is refused', () => {
+  const stations: Workstation[] = [{ id: 's1', code: 'ST-01', name: 'تجميع', operatorCount: 1 }];
+  const task: Task = {
+    id: 't1', code: 'OP-010', name: 'تجميع', duration: 30, category: 'VA', predecessors: [],
+    assignedStationId: 's1', ergonomics: 'low', materialPerUnit: 2,
+  };
+  const csv = exportTasksToCSV([task], stations);
+  assert.match(csv.split('\r\n')[1], /,2$/, 'the figure travels with the row');
+  const back = parseTasksCSV(csv, stations);
+  assert.equal(back.errors.length, 0);
+  assert.equal(back.tasks[0].materialPerUnit, 2);
+
+  const bad = csv.replace(/,2$/, ',كثير');
+  const refused = parseTasksCSV(bad, stations);
+  assert.match(refused.errors.join(' '), /Material_Per_Unit/);
 });

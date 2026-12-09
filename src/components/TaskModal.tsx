@@ -66,6 +66,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [ergonomics, setErgonomics] = useState<ErgonomicRating>('low');
   const [predecessors, setPredecessors] = useState<string[]>([]);
   const [toolsString, setToolsString] = useState('');
+  const [material, setMaterial] = useState('');
   const [kind, setKind] = useState<'manual' | 'machine'>('manual');
   const [fixedStation, setFixedStation] = useState(false);
   const [zoneId, setZoneId] = useState('');
@@ -92,6 +93,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setErgonomics(task.ergonomics);
       setPredecessors(task.predecessors || []);
       setToolsString((task.toolsAndFixtures || []).join(', '));
+      setMaterial(typeof task.materialPerUnit === 'number' ? String(task.materialPerUnit) : '');
       setKind(task.kind ?? 'manual');
       setFixedStation(Boolean(task.fixedStation));
       setZoneId(task.zoneId ?? '');
@@ -109,6 +111,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setErgonomics('low');
       setPredecessors([]);
       setToolsString('');
+      setMaterial('');
       setKind('manual');
       setFixedStation(false);
       setZoneId('');
@@ -150,6 +153,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         ? task.toolsAndFixtures
         : tools.length > 0 ? tools : undefined,
       kind,
+      materialPerUnit: material.trim() !== '' && Number.isFinite(Number(material)) && Number(material) > 0
+        ? Number(material) : undefined,
       fixedStation: fixedStation || undefined,
       zoneId: zoneId.trim() ? zoneId.trim() : null,
       apartFrom: apartCodes.length ? apartCodes : undefined,
@@ -297,6 +302,20 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 value={toolsString}
                 onChange={(e) => setToolsString(e.target.value)}
                 placeholder={t('e.g. Torque wrench, ESD mat')}
+                className="w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-cyan-400"
+              />
+            </div>
+
+            <div>
+              <label htmlFor={`${fieldId}-material`} className="text-xs font-medium text-slate-300 block mb-1">{t('Material per piece')}</label>
+              <input
+                id={`${fieldId}-material`}
+                type="number"
+                min="0"
+                step="0.5"
+                value={material}
+                onChange={(e) => setMaterial(e.target.value)}
+                placeholder={t('Units of raw material this step uses for one piece')}
                 className="w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-cyan-400"
               />
             </div>

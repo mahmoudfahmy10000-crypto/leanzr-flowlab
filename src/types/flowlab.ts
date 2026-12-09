@@ -99,6 +99,8 @@ export interface Task {
   modelIds?: string[];
   /** 'machine' time is the machine's, not the operator's: it is not divided by the crew. Absent means manual work. */
   kind?: 'manual' | 'machine';
+  /** Units of raw material this step consumes per finished piece. Absent means not recorded, not zero. */
+  materialPerUnit?: number;
   /** Tied to its station (a machine, a fixture, a jig): the optimizer never moves it. */
   fixedStation?: boolean;
   /** Tasks sharing a zone id must stand on the same station. */
@@ -155,6 +157,10 @@ export interface Workstation {
   orientation?: ProductOrientation;
   /** The department the station belongs to. Empty means unknown, not a department of its own. */
   department?: string;
+  /** Pieces allowed to wait after this station before the line is piling up work in progress. */
+  bufferLimit?: number;
+  /** Pieces per kanban card at this station. Absent means the limit cannot be turned into cards. */
+  containerSize?: number;
 }
 
 /** A skill level and the speed factor it applies to a stage's base time (1 = standard). */
