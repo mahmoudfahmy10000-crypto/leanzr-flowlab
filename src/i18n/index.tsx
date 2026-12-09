@@ -39,6 +39,12 @@ export function tr(key: string, params?: Record<string, string | number>): strin
 
 export const CURRENCIES = ['EGP', 'USD', 'EUR', 'SAR', 'AED', 'GBP'];
 
+/** A number as the reader writes it, for sentences built outside a component. */
+export function localeNumber(value: number, digits = 0): string {
+  if (!Number.isFinite(value)) return '—';
+  return value.toLocaleString(activeLocale === 'ar' ? 'ar-EG' : 'en-GB', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
 interface I18nValue {
   locale: Locale;
   dir: 'rtl' | 'ltr';

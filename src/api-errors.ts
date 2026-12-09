@@ -3,7 +3,7 @@
  * The server's codes are for the client; the screen has to say what happened and what to do.
  */
 import { ApiRequestError } from './api-error.ts';
-import type { Translate } from './i18n/index.tsx';
+import { localeNumber, type Translate } from './i18n/index.tsx';
 
 /** The plan limit rides in the body of the 402, so the sentence can name it. */
 function planLimit(body: unknown): { plan: string | null; limit: number | null } {
@@ -34,7 +34,7 @@ export function apiErrorMessage(problem: unknown, t: Translate, overrides?: Reco
   const { limit } = planLimit(facts.body);
   const byCode: Record<string, string> = {
     plan_line_limit: t('This plan allows {limit} active lines. Archive a line or upgrade the plan to start another one.', {
-      limit: limit ?? 3,
+      limit: localeNumber(limit ?? 3),
     }),
     trial_expired: t('The trial has ended. Choose a plan to keep working on this factory.'),
     subscription_canceled: t('The subscription is not active. Restore it to edit lines again.'),

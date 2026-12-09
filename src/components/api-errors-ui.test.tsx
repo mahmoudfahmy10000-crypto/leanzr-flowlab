@@ -62,7 +62,7 @@ test('the plan limit shows its sentence and its number in both languages', () =>
   assert.match(english, /3 active lines/);
   assert.ok(!english.includes('plan_line_limit'));
   const arabic = render(React.createElement(Studio, { problem, offline: false }), 'ar');
-  assert.match(arabic, /3 خطوط شغالة/);
+  assert.match(arabic, /٣ خطوط شغالة/);
   assert.ok(!arabic.includes('plan_line_limit'));
 });
 
