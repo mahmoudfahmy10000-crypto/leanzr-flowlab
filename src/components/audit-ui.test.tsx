@@ -100,3 +100,23 @@ test('the changeover tab says which cycle the lost units are charged at', () => 
   assert.match(html, /زمن دورة الخط الفعلي/);
   assert.match(html, /400\.0/);
 });
+
+test('the optimizer dialog caps its reason list at five and counts the rest', () => {
+  const broken: Task[] = Array.from({ length: 8 }, (_, index) => ({
+    id: `t${index + 1}`, code: `OP-0${index + 1}0`, name: 'خطوة', duration: 30, category: 'VA',
+    predecessors: [`ghost-${index + 1}`], assignedStationId: 'st-1', ergonomics: 'moderate',
+  }));
+  const brokenMetrics = calculateLineMetrics(stations, broken, params);
+  const html = wrap(React.createElement(OptimizerModal, {
+    isOpen: true,
+    onClose: () => {},
+    tasks: broken,
+    stations,
+    params,
+    currentMetrics: brokenMetrics,
+    onApplyOptimization: () => true,
+    onSaveAsScenario: () => true,
+  }));
+  assert.equal((html.match(/references missing predecessor/g) ?? []).length, 5, 'five reasons, the rest counted');
+  assert.match(html, /and \d+ more like it/);
+});
