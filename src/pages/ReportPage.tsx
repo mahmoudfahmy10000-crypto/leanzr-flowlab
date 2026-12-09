@@ -6,6 +6,8 @@ import { Banner, buttonClass, ghostButtonClass, LanguageToggle, Spinner } from '
 import { evaluateProject } from '../utils/evaluate.ts';
 import { renderReportCanvas } from '../report/render.ts';
 import { canvasToPdf, downloadBlob } from '../report/pdf.ts';
+import { downloadXlsx } from '../utils/xlsx.ts';
+import { packageFileName, packageSheets } from '../utils/excel-package.ts';
 
 export function ReportPage({ projectId, onBack }: { projectId: string; onBack: () => void }) {
   const { t, formatNumber, formatMoney, locale } = useI18n();
@@ -35,6 +37,9 @@ export function ReportPage({ projectId, onBack }: { projectId: string; onBack: (
     stageTime: station.effectiveCycle,
     perHour: station.throughputPerHour,
   }));
+
+  // The same numbers the page shows, in a workbook a supervisor can send up the chain.
+  const exportExcel = () => downloadXlsx(packageSheets(project, metrics, locale), packageFileName(project));
 
   const download = () => {
     const canvas = renderReportCanvas({
@@ -97,6 +102,7 @@ export function ReportPage({ projectId, onBack }: { projectId: string; onBack: (
           <div className="flex items-center gap-2">
             <LanguageToggle />
             <button type="button" className={ghostButtonClass} onClick={() => window.print()}>{t('Print')}</button>
+            <button type="button" className={ghostButtonClass} onClick={exportExcel}>{t('Download Excel')}</button>
             <button type="button" className={buttonClass} onClick={download}>{t('Download PDF')}</button>
           </div>
         </div>

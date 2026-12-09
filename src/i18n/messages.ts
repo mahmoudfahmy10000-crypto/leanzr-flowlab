@@ -291,6 +291,7 @@ export const ar: Record<string, string> = {
 
   // ---- report
   'One page for the plant manager': 'صفحة واحدة لمدير المصنع',
+  'Download Excel': 'نزّل Excel',
   'Download PDF': 'تحميل PDF',
   'Prepared for': 'معَد لـ',
   'Shift': 'الوردية',
