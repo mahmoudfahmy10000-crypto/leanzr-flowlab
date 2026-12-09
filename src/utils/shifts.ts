@@ -134,7 +134,9 @@ export function shiftCapacity(input: {
   return {
     availableSeconds,
     taktSeconds: metrics.taktTimeSeconds,
-    outputPerShift: valid ? metrics.effectiveDailyCapacity : null,
+    // Nominal pieces in the shift, the same basis the morning plan uses for its planned output,
+    // so the two figures on one screen cannot disagree about what the shift is planned to make.
+    outputPerShift: valid ? metrics.dailyProductionCapacity : null,
     valid,
   };
 }

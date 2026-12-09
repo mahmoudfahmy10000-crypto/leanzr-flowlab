@@ -1018,7 +1018,7 @@ export const ar: Record<string, string> = {
   'Holidays (YYYY-MM-DD, comma separated)': 'الأجازات (سنة-شهر-يوم، بينهم فاصلة)',
   'A recorded shift plan sets the day\'s available time, shift by shift, each one losing its own planned downtime. With no plan the hours and shift count above stand.': 'خطة الورديات المسجّلة هي اللي بتحدد وقت اليوم المتاح، وردية وردية، وكل وردية بتخسر التوقفات المخططة بتاعتها. من غير خطة، الساعات وعدد الورديات اللي فوق هما المعتمد.',
   'Which shift is this plan for?': 'الخطة دي لوردية إيه؟',
-  'This shift: {minutes} minutes of work after downtime, takt {takt}s, and {output} pieces if the line runs as planned.': 'الوردية دي: {minutes} دقيقة شغل بعد التوقفات، التاكت {takt} ث، و{output} قطعة لو الخط مشي زي الخطة.',
+  'This shift: {minutes} minutes of work after downtime, takt {takt}s, and {output} pieces on the same nominal basis as the plan above.': 'الوردية دي: {minutes} دقيقة شغل بعد التوقفات، التاكت {takt} ث، و{output} قطعة على الأساس الاسمي، زي خطة الصبح.',
   'This shift has no recorded length, so its planned output is not shown.': 'الوردية دي مدةها مش مسجّلة، فإنتاجها المخطط مش معروض.',
   'The shift was not saved to the server. It stays on this screen only.': 'الوردية متحفظتش على السيرفر. هتفضل على الشاشة دي بس.',
   'Capacity after today\'s absences': 'القدرة بعد غياب النهاردة',

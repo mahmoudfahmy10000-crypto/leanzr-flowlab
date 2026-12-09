@@ -68,9 +68,9 @@ test('one shift is measured on its own, and a shift with no length claims nothin
   });
   assert.ok(single);
   // 480 minutes less 40 of downtime gives 26,400 seconds; at a 10s bottleneck that is 2,640
-  // pieces, and 85% OEE takes it to 2,244 for the shift.
+  // pieces in the shift, on the same nominal basis the morning plan uses.
   assert.equal(single!.availableSeconds, (480 - 40) * 60);
-  assert.equal(single!.outputPerShift, Math.floor(Math.floor(((480 - 40) * 60) / 10) * 0.85));
+  assert.equal(single!.outputPerShift, Math.floor(((480 - 40) * 60) / 10));
   // Two shifts share the day's demand, so each shift's takt is the day's takt doubled.
   const twoShifts = shiftCapacity({
     stations: stations(), tasks, params: params({ shiftsPerDay: 2, hoursPerShift: 8 }), shift: plan[0],
