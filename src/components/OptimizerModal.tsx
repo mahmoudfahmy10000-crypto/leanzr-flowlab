@@ -8,6 +8,7 @@ import {
   Workstation,
   LineCalculations,
   OperatingParameters,
+  ProductModel,
 } from '../types/flowlab.ts';
 import {
   runRPWOptimization,
@@ -34,6 +35,10 @@ interface OptimizerModalProps {
   saveError?: string | null;
   /** Which heuristic the dialog opens on. Leveling is only chosen by the user, or by a test. */
   initialAlgorithm?: 'rpw' | 'lpt' | 'leveling';
+  /** The model mix the proposal is balanced on. Empty means a single-model line. */
+  models?: ProductModel[];
+  /** The people-equivalent standing on each station, the same map the engine uses. */
+  stationPeople?: Record<string, number>;
 }
 
 export const OptimizerModal: React.FC<OptimizerModalProps> = ({
@@ -47,8 +52,11 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
   onSaveAsScenario,
   saveError,
   initialAlgorithm = 'rpw',
+  models = [],
+  stationPeople = {},
 }) => {
-  const { t } = useI18n();
+  const { t, formatNumber } = useI18n();
+  const mixContext = React.useMemo(() => ({ models, stationPeople }), [models, stationPeople]);
   const [submissionFailed, setSubmissionFailed] = useState(false);
   const [algorithm, setAlgorithm] = useState<'rpw' | 'lpt' | 'leveling'>(initialAlgorithm);
   const [targetMode, setTargetMode] = useState<'takt' | 'target' | 'custom'>('takt');
@@ -67,13 +75,13 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
   const optimizationResult: OptimizationResult | null = React.useMemo(() => {
     if (!isOpen) return null;
     if (algorithm === 'rpw') {
-      return runRPWOptimization(tasks, targetTime, stations);
+      return runRPWOptimization(tasks, targetTime, stations, mixContext);
     }
     if (algorithm === 'lpt') {
-      return runLPTOptimization(tasks, targetTime, stations);
+      return runLPTOptimization(tasks, targetTime, stations, mixContext);
     }
-    return runSmoothnessLeveling(stations, tasks, targetTime);
-  }, [isOpen, algorithm, targetTime, tasks, stations]);
+    return runSmoothnessLeveling(stations, tasks, targetTime, mixContext);
+  }, [isOpen, algorithm, targetTime, tasks, stations, mixContext]);
 
   // Compute full metrics for the optimized result
   const optimizedMetrics = React.useMemo(() => {
@@ -89,8 +97,8 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
   // than it can be named as worse instead of being offered as the improvement.
   const rpwBaseline = React.useMemo(() => {
     if (!isOpen || algorithm === 'rpw') return null;
-    return runRPWOptimization(tasks, targetTime, stations);
-  }, [isOpen, algorithm, targetTime, tasks, stations]);
+    return runRPWOptimization(tasks, targetTime, stations, mixContext);
+  }, [isOpen, algorithm, targetTime, tasks, stations, mixContext]);
 
   React.useEffect(() => {
     setSubmissionFailed(false);
@@ -306,6 +314,61 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
             <p className="text-[11px] text-slate-400 mt-3">
               {optimizationResult.summary}
             </p>
+
+            {optimizationResult.mix && (
+              <div className="mt-4 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+                <p className="text-xs font-semibold text-slate-200">{t('Balanced on the average unit across the model mix')}</p>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {t('Each station load is the time every model spends there, weighted by that model\'s share of the volume. The weighted row is what limits output; the rows above it are what each model alone would see.')}
+                </p>
+                <table className="mt-2 w-full text-[11px] [&_td]:px-2 [&_th]:px-2">
+                  <thead>
+                    <tr className="text-slate-400 [&_th]:whitespace-nowrap">
+                      <th className="text-start font-medium">{t('Model')}</th>
+                      <th className="text-start font-medium">{t('Volume share')}</th>
+                      <th className="text-start font-medium">{t('Cycle')}</th>
+                      <th className="text-start font-medium">{t('Bottleneck')}</th>
+                      <th className="text-start font-medium">{t('Meets target')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {optimizationResult.mix.models.map((model) => (
+                      <tr key={model.modelId} className="whitespace-nowrap text-slate-300">
+                        <td className="py-0.5">{model.name}</td>
+                        <td className="py-0.5 font-mono">{formatNumber(model.share * 100, 1)}%</td>
+                        <td className="py-0.5 font-mono">{formatNumber(model.cycle, 1)}s</td>
+                        <td className="py-0.5 font-mono">{model.bottleneckCode ?? '—'}</td>
+                        <td className={`py-0.5 ${model.meetsTarget ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          {model.meetsTarget ? t('Yes') : t('No')}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr className="whitespace-nowrap border-t border-slate-800 font-semibold text-white">
+                      <td className="pt-1">{t('Weighted average')}</td>
+                      <td className="pt-1 font-mono">{formatNumber(100, 0)}%</td>
+                      <td className="pt-1 font-mono">{formatNumber(optimizationResult.mix.peakSeconds, 1)}s</td>
+                      <td className="pt-1 font-mono">{optimizationResult.mix.peakStationCode ?? '—'}</td>
+                      <td className={`pt-1 ${optimizationResult.mix.meetsTarget ? 'text-emerald-400' : 'text-amber-400'}`}>
+                        {optimizationResult.mix.meetsTarget ? t('Yes') : t('No')}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                {optimizationResult.mix.flags.length > 0 && (
+                  <ul className="mt-2 list-disc pl-4 text-[11px] text-amber-300">
+                    {optimizationResult.mix.flags.map((flag) => (
+                      <li key={flag}>
+                        {flag === 'mix_not_100' ? t('The recorded shares do not add up to 100%; each share is divided by their total.')
+                          : flag === 'unknown_mix' ? t('A model has no recorded share; it is left out of the average rather than counted as zero.')
+                          : flag === 'unknown_task_time' ? t('A task has no recorded time for a model; that time is left out of the average and the mix is marked incomplete.')
+                          : flag === 'no_mix' ? t('No model has a positive share, so there is no average to balance on.')
+                          : flag}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

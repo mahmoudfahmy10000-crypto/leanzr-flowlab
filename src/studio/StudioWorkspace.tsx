@@ -327,6 +327,8 @@ export function StudioWorkspace({
         stations={project.stations}
         params={project.operatingParams}
         currentMetrics={metrics}
+        models={project.models ?? []}
+        stationPeople={stationPeopleFor(project)}
         onApplyOptimization={applyOptimization}
         saveError={saveError}
         onSaveAsScenario={(name, stations, tasks) => {
