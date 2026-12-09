@@ -81,6 +81,19 @@ test('a trial ends after its window and only then', () => {
   assert.equal(trialExpired({ plan: 'pro', status: 'active', createdAt: created, now: new Date('2027-01-20T00:00:00.000Z'), days: 14 }), false);
 });
 
+test('a paid plan is not an expired trial, whatever its subscription status says', () => {
+  const created = '2026-01-01T00:00:00.000Z';
+  const longAfter = new Date('2026-03-01T00:00:00.000Z');
+  // A Pro factory whose subscription row still carries the trialing status: the status is Stripe's,
+  // the end of it comes as a webhook, and our signup clock has no say over it.
+  assert.equal(trialExpired({ plan: 'pro', status: 'trialing', createdAt: created, now: longAfter, days: 14 }), false);
+  assert.equal(trialExpired({ plan: 'starter', status: 'trialing', createdAt: created, now: longAfter, days: 14 }), false);
+  // The trial plan itself still runs out exactly as before.
+  assert.equal(trialExpired({ plan: 'trial', status: 'trialing', createdAt: created, now: longAfter, days: 14 }), true);
+  // An unknown plan is not a licence to keep writing: it falls back to the trial clock.
+  assert.equal(trialExpired({ plan: 'free', status: 'trialing', createdAt: created, now: longAfter, days: 14 }), true);
+});
+
 test('a webhook with no secret configured is refused instead of trusted', async () => {
   const { app } = await billingApp();
   try {
@@ -163,6 +176,24 @@ test('checkout without Stripe configured fails loudly, and with it moves the fac
     const after = JSON.parse((await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie } })).body);
     assert.equal(after.plan, 'pro');
     assert.equal(after.subscriptionStatus, 'active');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a Pro factory whose status still says trialing keeps writing after the signup window', async () => {
+  const { app, db } = await billingApp();
+  try {
+    const cookie = await signUp(app, 'owner@pro-trial.test');
+    // What the temporary Pro flag left on his org: plan pro, status trialing, signed up 30 days ago.
+    await db.query("UPDATE organizations SET plan = 'pro', subscription_status = 'trialing', created_at = now() - interval '30 days'");
+
+    const write = await app.inject({ method: 'POST', url: '/api/projects', headers: { cookie }, payload: { name: 'خط مدفوع' } });
+    assert.equal(write.statusCode, 201, write.body);
+
+    const billing = await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie } });
+    assert.equal(billing.statusCode, 200, billing.body);
+    assert.equal(JSON.parse(billing.body).trialExpired, false, 'the billing screen must not call a Pro factory expired');
   } finally {
     await app.close();
   }

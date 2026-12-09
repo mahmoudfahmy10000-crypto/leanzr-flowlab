@@ -100,9 +100,20 @@ export function planForPrice(input: { priceId?: string | null; metadataPlan?: st
 export const trialEndsAt = (createdAt: string, days = TRIAL_DAYS) =>
   new Date(new Date(createdAt).getTime() + days * 86_400_000).toISOString();
 
-/** A trial that has run out stops writes. It never hides or deletes anything. */
+/** Plans a factory pays for. Their access is not on the signup clock. */
+const PAID_PLANS = new Set(['starter', 'pro']);
+
+/**
+ * A trial that has run out stops writes. It never hides or deletes anything.
+ *
+ * Only the trial plan expires this way. A paid plan whose subscription row still says `trialing` is
+ * not on our signup trial: that status belongs to a Stripe-managed subscription trial, and its end
+ * arrives as a webhook status change. Judging it against created_at + TRIAL_DAYS stopped every
+ * write on a Pro factory 14 days after signup, which is a plan he pays for.
+ */
 export function trialExpired(input: { plan: string; status: string; createdAt: string; now?: Date; days?: number }): boolean {
   if (input.status !== 'trialing') return false;
+  if (PAID_PLANS.has(input.plan)) return false;
   const ends = new Date(trialEndsAt(input.createdAt, input.days));
   return (input.now ?? new Date()).getTime() > ends.getTime();
 }
