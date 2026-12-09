@@ -391,6 +391,10 @@ export interface LossDay {
   actualUnits: number | null;
   /** Pieces the supervisor counted off the line for this shift. Absent until somebody types it. */
   madeUnits?: number | null;
+  /** Pieces the supervisor counted and rejected. Absent until somebody types it. */
+  rejectedUnits?: number | null;
+  /** Minutes the line stood still for reasons nobody planned. Absent until somebody types it. */
+  downMinutes?: number | null;
   lostUnits: number | null;
   /** What the line would have made if the absentees' stages were simply left unmanned. */
   unmannedUnits: number | null;

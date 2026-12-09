@@ -6,6 +6,9 @@
  * it where the reader expects it, in both languages.
  */
 export const LEFT_TO_RIGHT_MARK = '\u200E';
+/** Isolates the sign and digits so an RTL paragraph cannot reorder the minus to the wrong side. */
+export const LEFT_TO_RIGHT_ISOLATE = '\u2066';
+export const POP_DIRECTIONAL_ISOLATE = '\u2069';
 
 export function signedText(
   value: number | null | undefined,
@@ -13,5 +16,5 @@ export function signedText(
 ): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   const digits = format(Math.abs(value), 0);
-  return value < 0 ? `${LEFT_TO_RIGHT_MARK}-${digits}` : digits;
+  return value < 0 ? `${LEFT_TO_RIGHT_ISOLATE}-${digits}${POP_DIRECTIONAL_ISOLATE}` : digits;
 }

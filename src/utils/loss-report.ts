@@ -90,6 +90,16 @@ export function snapshotDay(
   };
 }
 
+/** The shifts recorded in a month, oldest first: what the measured figures are computed over. */
+export function recordedDaysFor(project: FlowProject, month: string): LossDay[] {
+  return Object.values(project.lossLog ?? {})
+    .filter((day) => monthOf(day.date) === month)
+    .sort((a, b) => (a.date + (a.shiftId ?? '')).localeCompare(b.date + (b.shiftId ?? '')));
+}
+
+/** The month a date falls in, as the loss log keys it. */
+export const monthKeyOf = (date: Date): string => date.toISOString().slice(0, 7);
+
 export function monthlyLoss(project: FlowProject, month: string): MonthlyLoss {
   const prepared = withDefaults(project);
   const days = Object.values(project.lossLog ?? {})

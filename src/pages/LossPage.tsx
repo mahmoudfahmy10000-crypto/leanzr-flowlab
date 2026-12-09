@@ -22,6 +22,8 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
   const [month, setMonth] = useState(() => monthOf(dayKey(new Date())));
   const [note, setNote] = useState<string | null>(null);
   const [made, setMade] = useState('');
+  const [rejected, setRejected] = useState('');
+  const [downMinutes, setDownMinutes] = useState('');
   const [priceDraft, setPriceDraft] = useState('');
   const project = state.project;
   const report = useMemo(() => (project ? monthlyLoss(project, month) : null), [project, month]);
@@ -35,7 +37,11 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
   useEffect(() => {
     const saved = todayEntry?.madeUnits;
     setMade(saved === null || saved === undefined ? '' : String(saved));
-  }, [todayEntry?.madeUnits, todayKey]);
+    const rejectedSaved = todayEntry?.rejectedUnits;
+    setRejected(rejectedSaved === null || rejectedSaved === undefined ? '' : String(rejectedSaved));
+    const downSaved = todayEntry?.downMinutes;
+    setDownMinutes(downSaved === null || downSaved === undefined ? '' : String(downSaved));
+  }, [todayEntry?.madeUnits, todayEntry?.rejectedUnits, todayEntry?.downMinutes, todayKey]);
 
   // What the supervisor really counted off the line for this shift, kept beside the plan.
   const saveMade = async () => {
@@ -43,8 +49,22 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
     const value = Number(made);
     if (!Number.isFinite(value) || value < 0) return;
     const base = todayEntry ?? snapshotDay(project, project.absentWorkerIds ?? [], new Date(), activeShift?.id ?? null);
+    // The two figures measured OEE needs beside the count: what was rejected, and what stopped the line.
+    const rejectedValue = Number(rejected);
+    const downValue = Number(downMinutes);
     const outcome = await save(
-      { ...project, lossLog: { ...(project.lossLog ?? {}), [todayKey]: { ...base, madeUnits: value } } },
+      {
+        ...project,
+        lossLog: {
+          ...(project.lossLog ?? {}),
+          [todayKey]: {
+            ...base,
+            madeUnits: value,
+            rejectedUnits: rejected.trim() !== '' && Number.isFinite(rejectedValue) && rejectedValue >= 0 ? rejectedValue : undefined,
+            downMinutes: downMinutes.trim() !== '' && Number.isFinite(downValue) && downValue >= 0 ? downValue : undefined,
+          },
+        },
+      },
       t('Pieces made for {date} recorded', { date: today }),
     );
     setNote(outcome.ok ? null : t('That day was not saved to the server. It stays on this screen only.'));
@@ -173,6 +193,26 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
                   value={made}
                   placeholder={t('Not recorded')}
                   onChange={(event) => setMade(event.target.value)}
+                />
+              </label>
+              <label className="text-xs">
+                <span className="block text-[10px] text-slate-400">{t('Pieces rejected')}</span>
+                <input
+                  type="number" min={0} step={1}
+                  className="w-24 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-sm font-mono text-white"
+                  value={rejected}
+                  placeholder={t('Not recorded')}
+                  onChange={(event) => setRejected(event.target.value)}
+                />
+              </label>
+              <label className="text-xs">
+                <span className="block text-[10px] text-slate-400">{t('Minutes the line stopped')}</span>
+                <input
+                  type="number" min={0} step={1}
+                  className="w-24 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-sm font-mono text-white"
+                  value={downMinutes}
+                  placeholder={t('Not recorded')}
+                  onChange={(event) => setDownMinutes(event.target.value)}
                 />
               </label>
               <button type="button" className={buttonClass} onClick={() => void saveMade()}>{t('Save what was made')}</button>
