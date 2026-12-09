@@ -11,12 +11,14 @@ export interface SheetRow {
   perHour: number | null;
 }
 
-export function ShiftSheet({ project, rows, takt, outputPerShift, note }: {
+export function ShiftSheet({ project, rows, takt, outputPerShift, note, shift }: {
   project: FlowProject;
   rows: SheetRow[];
   takt: number | null;
   outputPerShift: number | null;
   note?: string;
+  /** The shift this sheet is for, from the plant's recorded plan. */
+  shift?: { name: string; window: string; lengthMinutes: number };
 }) {
   const { t, formatNumber } = useI18n();
   const absentNames = (project.absentWorkerIds ?? [])
@@ -37,6 +39,9 @@ export function ShiftSheet({ project, rows, takt, outputPerShift, note }: {
       )}
         <div className="shrink-0 text-end text-sm">
           <div>{t('Date')}: {today}</div>
+          {shift && (
+            <div>{t('Shift')}: {shift.name} · {shift.window} · {formatNumber(shift.lengthMinutes, 0)} {t('min')}</div>
+          )}
           <div>{t('Customer takt')}: {takt === null ? '—' : `${formatNumber(takt, 1)}s`}</div>
           <div>{t('Capacity per shift')}: {outputPerShift === null ? '—' : Math.floor(outputPerShift)}</div>
         </div>

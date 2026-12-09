@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { FactoryCalendar, OperatingParameters, ShiftPlanEntry, Task, Workstation } from '../types/flowlab.ts';
 import { calculateAvailableTime, calculateLineMetrics } from './engineering-math.ts';
-import { calendarWorkingDaysFor, recordedShifts, shiftLengths, stationPace, stationsWithoutRate, workingDaysInMonth } from './shifts.ts';
+import { calendarWorkingDaysFor, minuteLabel, recordedShifts, shiftCapacity, shiftLengths, shiftWindow, stationPace, stationsWithoutRate, workingDaysInMonth } from './shifts.ts';
 
 const params = (overrides: Partial<OperatingParameters> = {}): OperatingParameters => ({
   demandUnitsPerPeriod: 360, demandPeriodDays: 1, shiftsPerDay: 1, hoursPerShift: 1,
@@ -55,4 +55,20 @@ test('a rate never rescues an invalid model and never invents a takt claim', () 
   const metrics = calculateLineMetrics(stations(80), broken, params());
   assert.equal(metrics.assessment.status, 'incomplete');
   assert.equal(metrics.taktAttainmentAchieved, false);
+});
+
+test('one shift is measured on its own, and a shift with no length claims nothing', () => {
+  const plan = [shift('صباحي', 480, 480), shift('مسائي', 960, 450)];
+  assert.deepEqual(shiftWindow(plan[0]), { startMinute: 480, endMinute: 960 });
+  assert.equal(minuteLabel(960, (value, digits = 0) => String(value).padStart(digits, '0')), '16:00');
+  const single = shiftCapacity({
+    stations: stations(), tasks, params: params({ plannedDowntimeMinutesPerShift: 40 }), shift: plan[0],
+  });
+  assert.ok(single);
+  // 480 minutes less 40 of downtime gives 26,400 seconds; at a 10s bottleneck that is 2,640
+  // pieces, and 85% OEE takes it to 2,244 for the shift.
+  assert.equal(single!.availableSeconds, (480 - 40) * 60);
+  assert.equal(single!.outputPerShift, Math.floor(Math.floor(((480 - 40) * 60) / 10) * 0.85));
+  assert.equal(shiftCapacity({ stations: stations(), tasks, params: params(), shift: null }), null);
+  assert.equal(shiftCapacity({ stations: stations(), tasks, params: params(), shift: shift('فاضي', 0, 0) }), null);
 });

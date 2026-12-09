@@ -8,7 +8,8 @@
  * plan means the typed hours stand, no calendar means the typed working days stand, and a station
  * with no rate keeps its nominal time with the screen saying the rate is not recorded.
  */
-import type { FactoryCalendar, OperatingParameters, ShiftPlanEntry, Workstation } from '../types/flowlab.ts';
+import type { FactoryCalendar, OperatingParameters, ShiftPlanEntry, Task, Workstation } from '../types/flowlab.ts';
+import { calculateLineMetrics } from './engineering-math.ts';
 
 const WEEKDAY_NAMES_AR = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
 const WEEKDAY_NAMES_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -81,6 +82,48 @@ export function calendarWorkingDaysFor(
   project: { calendar?: FactoryCalendar | null }, date: Date = new Date(),
 ): number | null {
   return workingDaysInMonth(project.calendar, date.getUTCFullYear(), date.getUTCMonth() + 1);
+}
+
+/** A shift as a clock window, so a sheet can print 08:00 to 16:00 rather than a minute count. */
+export function shiftWindow(shift: ShiftPlanEntry): { startMinute: number; endMinute: number } {
+  const start = Number.isFinite(shift.startMinute) ? shift.startMinute : 0;
+  const length = Number.isFinite(shift.lengthMinutes) ? shift.lengthMinutes : 0;
+  return { startMinute: start, endMinute: start + length };
+}
+
+/** Minutes after midnight as a clock string, in the reader's digits. */
+export function minuteLabel(minute: number, format: (value: number, digits?: number) => string): string {
+  const wrapped = ((Math.round(minute) % 1440) + 1440) % 1440;
+  const hours = Math.floor(wrapped / 60);
+  const minutes = wrapped % 60;
+  return `${format(hours, 0)}:${minutes < 10 ? `0${format(minutes, 0)}` : format(minutes, 0)}`;
+}
+
+/**
+ * One shift measured on its own: its available time, its takt and the pieces it can make.
+ * The engine does the work, given the same line but only this shift in the day. Null when the
+ * shift has no recorded length, so nothing is claimed about a shift nobody defined.
+ */
+export function shiftCapacity(input: {
+  stations: Workstation[];
+  tasks: Task[];
+  params: OperatingParameters;
+  shift: ShiftPlanEntry | null | undefined;
+  people?: Record<string, number>;
+}): { availableSeconds: number; taktSeconds: number; outputPerShift: number | null; valid: boolean } | null {
+  const { stations, tasks, params, shift, people = {} } = input;
+  const length = shift?.lengthMinutes;
+  if (!Number.isFinite(length) || (length as number) <= 0) return null;
+  const shiftParams: OperatingParameters = { ...params, shiftLengthsMinutes: [length as number], shiftsPerDay: 1 };
+  const metrics = calculateLineMetrics(stations, tasks, shiftParams, people);
+  const valid = metrics.assessment.status === 'valid';
+  const availableSeconds = Math.max(0, (length as number) - (Number.isFinite(params.plannedDowntimeMinutesPerShift) ? params.plannedDowntimeMinutesPerShift : 0)) * 60;
+  return {
+    availableSeconds,
+    taktSeconds: metrics.taktTimeSeconds,
+    outputPerShift: valid ? metrics.effectiveDailyCapacity : null,
+    valid,
+  };
 }
 
 /** Station codes with no performance rate recorded, so a screen can say which ones are nominal. */

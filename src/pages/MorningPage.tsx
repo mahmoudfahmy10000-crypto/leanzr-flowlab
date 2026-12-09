@@ -7,6 +7,8 @@ import { formatLongDate, formatShortTime } from '../utils/dates.ts';
 import { Banner, buttonClass, ghostButtonClass, LanguageToggle, Spinner } from '../components/Shell.tsx';
 import { absencePlan, evaluateProject } from '../utils/evaluate.ts';
 import { absenceSentence } from '../components/AbsencePanel.tsx';
+import { minuteLabel, recordedShifts, shiftCapacity, shiftWindow } from '../utils/shifts.ts';
+import { stationPeopleFor } from '../utils/evaluate.ts';
 import { ShiftSheet, type SheetRow } from '../report/ShiftSheet.tsx';
 import { SharePlanCard } from '../components/SharePlanCard.tsx';
 import { shiftShareLines } from '../utils/shift-share.ts';
@@ -48,6 +50,21 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
   }
 
   const workers = project.workers ?? [];
+  // Which shift this plan is for, from the plant's recorded shift plan. Nothing is claimed when
+  // the plant has not recorded one.
+  const shifts = recordedShifts(project.shiftPlan);
+  const activeShift = shifts.find((shift) => shift.id === project.activeShiftId) ?? shifts[0] ?? null;
+  const capacity = activeShift
+    ? shiftCapacity({
+      stations: project.stations, tasks: project.tasks, params: project.operatingParams,
+      shift: activeShift, people: stationPeopleFor(project),
+    })
+    : null;
+  const chooseShift = (shiftId: string) => {
+    void save({ ...project, activeShiftId: shiftId }).then((outcome) => {
+      setAbsenceNote(outcome.ok ? null : t('The shift was not saved to the server. It stays on this screen only.'));
+    });
+  };
   const { plan, planUnitsPerShift, nowUnitsPerShift, lostUnits, recoveryMinutes, metrics } = result;
   const unknownStations = plan.after.unknownStations;
   const uncovered = plan.changes.flatMap((change) => change.uncovered.map((entry) => ({ ...entry, stationCode: change.stationCode })));
@@ -110,6 +127,43 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
           <Banner tone="warn" title={t('No workers recorded yet. Add the people on the line, then record their level at each stage.')}>
             <button type="button" className={buttonClass} onClick={() => navigate(`/p/${projectId}/studio`)}>{t('Add the team')}</button>
           </Banner>
+        )}
+
+        {shifts.length > 0 && (
+          <section className="space-y-2">
+            <h1 className="text-base font-semibold">{t('Which shift is this plan for?')}</h1>
+            <div className="flex flex-wrap gap-2">
+              {shifts.map((shift) => {
+                const window = shiftWindow(shift);
+                const chosen = activeShift?.id === shift.id;
+                return (
+                  <button
+                    key={shift.id}
+                    type="button"
+                    aria-pressed={chosen}
+                    onClick={() => chooseShift(shift.id)}
+                    className={`min-h-11 rounded-full border px-4 py-2 text-sm transition ${
+                      chosen ? 'border-cyan-400 bg-cyan-500/15 text-cyan-100' : 'border-slate-700 text-slate-200 active:border-slate-500'
+                    }`}
+                  >
+                    {shift.name} · {minuteLabel(window.startMinute, formatNumber)}–{minuteLabel(window.endMinute, formatNumber)}
+                  </button>
+                );
+              })}
+            </div>
+            {capacity && (
+              <p className="text-xs text-slate-400">
+                {t('This shift: {minutes} minutes of work after downtime, takt {takt}s, and {output} pieces if the line runs as planned.', {
+                  minutes: formatNumber(Math.round(capacity.availableSeconds / 60), 0),
+                  takt: formatNumber(capacity.taktSeconds, 1),
+                  output: capacity.outputPerShift === null ? '—' : formatNumber(capacity.outputPerShift, 0),
+                })}
+              </p>
+            )}
+            {capacity === null && (
+              <p className="text-xs text-amber-300">{t('This shift has no recorded length, so its planned output is not shown.')}</p>
+            )}
+          </section>
         )}
 
         <section className="space-y-2">
@@ -264,6 +318,11 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
             </div>
             <ShiftSheet
               project={project}
+              shift={activeShift ? {
+                name: activeShift.name,
+                window: `${minuteLabel(shiftWindow(activeShift).startMinute, formatNumber)}–${minuteLabel(shiftWindow(activeShift).endMinute, formatNumber)}`,
+                lengthMinutes: activeShift.lengthMinutes,
+              } : undefined}
               rows={rows}
               takt={metrics.taktTimeSeconds > 0 ? metrics.taktTimeSeconds : null}
               outputPerShift={nowUnitsPerShift}

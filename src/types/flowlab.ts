@@ -336,6 +336,8 @@ export interface FlowProject {
   shiftPlan?: ShiftPlanEntry[];
   /** The days the plant runs. Absent means the calendar is not recorded. */
   calendar?: FactoryCalendar;
+  /** Which shift today's plan is for. Absent means the plant has not chosen one. */
+  activeShiftId?: string;
   /** Part numbers sharing this line, with their share of the volume. */
   models?: ProductModel[];
   activeScenarioId?: string;
