@@ -93,3 +93,56 @@ test('a real loss still quotes both numbers', () => {
   assert.match(sentence, /You need a Standard there\./);
   assert.match(sentence, new RegExp(`${Math.floor(result.nowUnitsPerShift ?? 0)} units instead of ${Math.floor(result.planUnitsPerShift ?? 0)}`));
 });
+
+test('the sentence names the bottleneck the engine computed, with its cycle and the takt', () => {
+  // Two people on a 166s station, takt 264.5s: losing one leaves 166s on one person, which is
+  // inside the takt but becomes the line's bottleneck, so output falls while takt still holds.
+  const line = project({
+    operatingParams: {
+      demandUnitsPerPeriod: 200, demandPeriodDays: 1, shiftsPerDay: 1, hoursPerShift: 8,
+      plannedDowntimeMinutesPerShift: 0, oeeTargetPercent: 100, targetBufferPercent: 0,
+    },
+    stations: [
+      { id: 'st-1', code: 'ST-01', name: 'قص', operatorCount: 2 },
+      { id: 'st-2', code: 'ST-02', name: 'لحام', operatorCount: 2 },
+    ],
+    tasks: [
+      { id: 't-1', code: 'OP-010', name: 'قص', duration: 166, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'moderate' },
+      { id: 't-2', code: 'OP-020', name: 'لحام', duration: 120, category: 'VA', predecessors: ['t-1'], assignedStationId: 'st-2', ergonomics: 'high' },
+    ],
+    workers: [
+      { id: 'w1', name: 'أحمد', stationLevels: { 'st-1': 'std' } },
+      { id: 'w2', name: 'محمد', stationLevels: { 'st-1': 'std' } },
+      { id: 'w3', name: 'سارة', stationLevels: { 'st-2': 'std' } },
+      { id: 'w4', name: 'هدى', stationLevels: { 'st-2': 'std' } },
+    ],
+    stationWorkers: { 'st-1': ['w1', 'w2'], 'st-2': ['w3', 'w4'] },
+  });
+  const result = absencePlan(line, ['w1']);
+  const after = result.plan.after;
+  const bottleneck = after.stations.find((station) => station.stationId === after.bottleneckStationId);
+  assert.ok(bottleneck, 'the engine names a bottleneck after the absence');
+  const sentence = absenceSentence(result.plan, t);
+  assert.match(sentence, /ST-01 is one short/);
+  // The sentence has to agree with the engine's own after-state, not with a note about the station.
+  assert.ok(sentence.includes(bottleneck!.code), `names the computed bottleneck ${bottleneck!.code}: ${sentence}`);
+  assert.ok(sentence.includes(String(Math.floor(bottleneck!.effectiveCycle ?? 0))), `quotes its cycle: ${sentence}`);
+  assert.ok(sentence.includes(String(Math.floor(after.taktTimeSeconds ?? 0))), `quotes the takt: ${sentence}`);
+  if (after.meetsTakt) {
+    assert.match(sentence, /inside the takt of/, 'takt is held, and the sentence says so plainly');
+  } else {
+    assert.match(sentence, /against a takt of/, 'takt is missed, and the sentence does not claim otherwise');
+  }
+  assert.doesNotMatch(sentence, /The people left there still hold takt/, 'no blanket claim about the station');
+});
+
+test('the Arabic sentence carries the numbers in Arabic-Indic digits', () => {
+  const result = absencePlan(project(), ['w1']);
+  const arabic = (value: number | null | undefined, digits = 0) => (value === null || value === undefined
+    ? '—'
+    : value.toLocaleString('ar-EG', { minimumFractionDigits: digits, maximumFractionDigits: digits }));
+  const sentence = absenceSentence(result.plan, tAr, arabic);
+  // Station codes stay Latin by design; every other number must be in the reader's digits.
+  const withoutCodes = sentence.replace(/ST-\d+/g, '');
+  assert.doesNotMatch(withoutCodes, /[0-9]/, `no Latin digits left outside the station codes: ${sentence}`);
+});

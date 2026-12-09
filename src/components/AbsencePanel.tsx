@@ -10,46 +10,69 @@ import type { AbsencePlan } from '../utils/evaluate.ts';
 type Plan = AbsencePlan;
 
 /** One plain sentence naming the single most useful change. */
-export function absenceSentence(plan: Plan, t: (key: string, params?: Record<string, string | number>) => string): string {
+type Formatter = (value: number | null | undefined, digits?: number) => string;
+const plain: Formatter = (value) => (value === null || value === undefined ? '—' : String(value));
+
+export function absenceSentence(
+  plan: Plan,
+  t: (key: string, params?: Record<string, string | number>) => string,
+  /** The reader's number format, so an Arabic sentence carries Arabic-Indic digits. */
+  format: Formatter = plain,
+): string {
+  const formatCount = (value: number): string => format(Math.floor(value), 0);
   const filled = plan.changes.flatMap((change) => change.filled.map((fill) => ({ ...fill, stationCode: change.stationCode })));
   const uncovered = plan.changes.flatMap((change) => change.uncovered.map((entry) => ({ ...entry, stationCode: change.stationCode })));
   const shortStations = plan.changes.filter((change) => change.shortStaffed);
   if (plan.status === 'nobody_absent') {
     return t('Everyone is on the line. It runs as planned: {units} units this shift.', {
-      units: plan.before.capacityPerShift === null ? '—' : Math.floor(plan.before.capacityPerShift),
+      units: plan.before.capacityPerShift === null ? '—' : formatCount(plan.before.capacityPerShift),
     });
   }
   if (uncovered.length) {
     const first = uncovered[0];
+    const peopleLeft = plan.after.stations.find((station) => station.code === first.stationCode)?.workers.length ?? 0;
     // The engine says whether the people still standing there hold takt on their own
     // ('covered_by_existing'). Saying a staffed station "has nobody" was the bug: it read
     // as a loss of 293 units instead of 293, which is no loss at all.
-    const peopleLeft = plan.after.stations.find((station) => station.code === first.stationCode)?.workers.length ?? 0;
     const holds = first.minLevel?.note === 'covered_by_existing';
-    const units = plan.after.capacityPerShift === null ? '—' : Math.floor(plan.after.capacityPerShift);
-    const planned = plan.before.capacityPerShift === null ? '—' : Math.floor(plan.before.capacityPerShift);
+    const units = plan.after.capacityPerShift === null ? '—' : formatCount(plan.after.capacityPerShift);
+    const planned = plan.before.capacityPerShift === null ? '—' : formatCount(plan.before.capacityPerShift);
     const prefix = peopleLeft === 0
       ? t('{station} has nobody.', { station: first.stationCode })
       : t('{station} is one short.', { station: first.stationCode });
-    if (holds) {
-      const body = peopleLeft === 0
-        ? t('The rest of the line still holds takt: {units} units today.', { units })
-        : t('The people left there still hold takt, so the line still makes {units} units today.', { units });
-      return `${prefix} ${body}`;
-    }
-    const need = first.minLevel?.levelName
-      ? t('You need a {level} there.', { level: first.minLevel.levelName })
-      : t('No recorded level is fast enough for this stage.');
     if (peopleLeft === 0) {
+      const need = first.minLevel?.levelName
+        ? t('You need a {level} there.', { level: first.minLevel.levelName })
+        : t('No recorded level is fast enough for this stage.');
       // An empty station stops the line whatever the other stations show, so no output figure is quoted here.
       return `${prefix} ${need} ${t('The line cannot run as planned until somebody stands there.')}`;
     }
-    const body = units === '—' || planned === '—'
-      ? t('The output cannot be computed until the missing data is recorded.')
-      : units === planned
-        ? t('Output today holds at {units} units.', { units })
-        : t('Today the line makes {units} units instead of {planned}.', { units, planned });
-    return `${prefix} ${need} ${body}`;
+    // The line's own arithmetic, not a claim about the station: which station is the bottleneck
+    // after the absence, what its cycle is, and whether that cycle is inside the takt.
+    const bottleneck = plan.after.stations.find((station) => station.stationId === plan.after.bottleneckStationId) ?? null;
+    const bottleneckCode = bottleneck?.code ?? first.stationCode;
+    const cycle = bottleneck?.effectiveCycle ?? null;
+    const takt = plan.after.taktTimeSeconds;
+    const need = holds
+      ? null
+      : first.minLevel?.levelName
+        ? t('You need a {level} there.', { level: first.minLevel.levelName })
+        : t('No recorded level is fast enough for this stage.');
+    const taktSeconds = typeof takt === 'number' && Number.isFinite(takt) && takt > 0 ? takt : null;
+    if (units === '—' || planned === '—' || cycle === null || taktSeconds === null) {
+      return [prefix, need, t('The output cannot be computed until the missing data is recorded.')].filter(Boolean).join(' ');
+    }
+    const cycleText = formatCount(cycle);
+    const taktText = formatCount(taktSeconds);
+    const sameOutput = units === planned;
+    const body = sameOutput
+      ? (plan.after.meetsTakt
+        ? t('{bottleneck} is the bottleneck at {cycle}s, inside the takt of {takt}s, and the line still makes {units} units today.', { bottleneck: bottleneckCode, cycle: cycleText, takt: taktText, units })
+        : t('{bottleneck} is the bottleneck at {cycle}s against a takt of {takt}s, and the line still makes {units} units today.', { bottleneck: bottleneckCode, cycle: cycleText, takt: taktText, units }))
+      : (plan.after.meetsTakt
+        ? t('{bottleneck} is now the bottleneck at {cycle}s, inside the takt of {takt}s, so the line makes {units} units instead of {planned} today.', { bottleneck: bottleneckCode, cycle: cycleText, takt: taktText, units, planned })
+        : t('{bottleneck} is now the bottleneck at {cycle}s against a takt of {takt}s, so the line makes {units} units instead of {planned} today.', { bottleneck: bottleneckCode, cycle: cycleText, takt: taktText, units, planned }));
+    return [prefix, need, body].filter(Boolean).join(' ');
   }
   if (plan.decisions.length) {
     const decision = plan.decisions[0];
@@ -114,7 +137,7 @@ export function AbsencePanel({ project, readOnly, onApply }: {
       </section>
 
       <Banner tone={tone as 'ok' | 'warn' | 'danger'}>
-        <p className="text-base leading-relaxed">{absenceSentence(plan, t)}</p>
+        <p className="text-base leading-relaxed">{absenceSentence(plan, t, formatNumber)}</p>
       </Banner>
 
       <section className="grid gap-3 sm:grid-cols-4">

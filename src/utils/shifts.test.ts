@@ -71,6 +71,12 @@ test('one shift is measured on its own, and a shift with no length claims nothin
   // pieces, and 85% OEE takes it to 2,244 for the shift.
   assert.equal(single!.availableSeconds, (480 - 40) * 60);
   assert.equal(single!.outputPerShift, Math.floor(Math.floor(((480 - 40) * 60) / 10) * 0.85));
+  // Two shifts share the day's demand, so each shift's takt is the day's takt doubled.
+  const twoShifts = shiftCapacity({
+    stations: stations(), tasks, params: params({ shiftsPerDay: 2, hoursPerShift: 8 }), shift: plan[0],
+  });
+  assert.ok(twoShifts);
+  assert.ok(twoShifts!.taktSeconds > single!.taktSeconds * 1.5, 'one shift is not judged against the whole day demand');
   assert.equal(shiftCapacity({ stations: stations(), tasks, params: params(), shift: null }), null);
   assert.equal(shiftCapacity({ stations: stations(), tasks, params: params(), shift: shift('فاضي', 0, 0) }), null);
 });

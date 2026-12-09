@@ -194,7 +194,7 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
         </section>
 
         <Banner tone={tone as 'ok' | 'warn' | 'danger'}>
-          <p className="text-lg leading-relaxed">{absenceSentence(plan, t)}</p>
+          <p className="text-lg leading-relaxed">{absenceSentence(plan, t, formatNumber)}</p>
         </Banner>
 
         {mix && (

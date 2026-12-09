@@ -1022,4 +1022,8 @@ export const ar: Record<string, string> = {
   'This shift has no recorded length, so its planned output is not shown.': 'الوردية دي مدةها مش مسجّلة، فإنتاجها المخطط مش معروض.',
   'The shift was not saved to the server. It stays on this screen only.': 'الوردية متحفظتش على السيرفر. هتفضل على الشاشة دي بس.',
   'Capacity after today\'s absences': 'القدرة بعد غياب النهاردة',
+  '{bottleneck} is the bottleneck at {cycle}s, inside the takt of {takt}s, and the line still makes {units} units today.': '{bottleneck} هو عنق الزجاجة بـ{cycle} ث، جوه التاكت {takt} ث، والخط لسه بيعمل {units} وحدة النهاردة.',
+  '{bottleneck} is the bottleneck at {cycle}s against a takt of {takt}s, and the line still makes {units} units today.': '{bottleneck} هو عنق الزجاجة بـ{cycle} ث مقابل تاكت {takt} ث، والخط لسه بيعمل {units} وحدة النهاردة.',
+  '{bottleneck} is now the bottleneck at {cycle}s, inside the takt of {takt}s, so the line makes {units} units instead of {planned} today.': '{bottleneck} بقى عنق الزجاجة بـ{cycle} ث، جوه التاكت {takt} ث، فالخط بيعمل {units} وحدة بدل {planned} النهاردة.',
+  '{bottleneck} is now the bottleneck at {cycle}s against a takt of {takt}s, so the line makes {units} units instead of {planned} today.': '{bottleneck} بقى عنق الزجاجة بـ{cycle} ث مقابل تاكت {takt} ث، فالخط بيعمل {units} وحدة بدل {planned} النهاردة.',
 };

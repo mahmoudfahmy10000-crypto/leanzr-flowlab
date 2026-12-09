@@ -117,7 +117,17 @@ export function shiftCapacity(input: {
   const { stations, tasks, params, shift, people = {} } = input;
   const length = shift?.lengthMinutes;
   if (!Number.isFinite(length) || (length as number) <= 0) return null;
-  const shiftParams: OperatingParameters = { ...params, shiftLengthsMinutes: [length as number], shiftsPerDay: 1 };
+  // The day's demand is shared across its shifts, so one shift is measured against its own share:
+  // the same line, the same demand for the day, one shift of the day's time.
+  const shiftCount = Number.isFinite(params.shiftsPerDay) && params.shiftsPerDay > 0 ? params.shiftsPerDay : 1;
+  const periodDays = Number.isFinite(params.demandPeriodDays) && params.demandPeriodDays > 0 ? params.demandPeriodDays : 1;
+  const shiftParams: OperatingParameters = {
+    ...params,
+    demandUnitsPerPeriod: params.demandUnitsPerPeriod / periodDays / shiftCount,
+    demandPeriodDays: 1,
+    shiftLengthsMinutes: [length as number],
+    shiftsPerDay: 1,
+  };
   const metrics = calculateLineMetrics(stations, tasks, shiftParams, people);
   const valid = metrics.assessment.status === 'valid';
   const availableSeconds = Math.max(0, (length as number) - (Number.isFinite(params.plannedDowntimeMinutesPerShift) ? params.plannedDowntimeMinutesPerShift : 0)) * 60;
