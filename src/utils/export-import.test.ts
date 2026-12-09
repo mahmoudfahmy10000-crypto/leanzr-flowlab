@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { exportTasksToCSV, parseProjectJSON, parseTasksCSV } from './export-import.ts';
 import { evBatteryModuleProject } from './sample-projects.ts';
-import type { Task, Workstation } from '../types/flowlab.ts';
+import type { Task, Workstation, ProductModel } from '../types/flowlab.ts';
 
 const stations: Workstation[] = [{ id: 's1', code: 'ST-01', name: 'Assembly', operatorCount: 1 }];
 const header = 'Code,Name,Duration_s,Category,Station_Code,Predecessors,Ergonomics,Description';
@@ -89,4 +89,42 @@ test('JSON validates complete projects before import and preserves extra project
   if (result.valid) assert.deepEqual(result.value, project);
   project.tasks[0].duration = Infinity;
   assert.equal(parseProjectJSON(JSON.stringify(project)).valid, false);
+});
+
+// ---- the model route travels with the file
+const routeModels: ProductModel[] = [
+  { id: 'mA', name: 'موديل أ', mixPercent: 70 },
+  { id: 'mB', name: 'موديل ب', mixPercent: 30 },
+];
+
+test('a routed step is exported as part numbers and imported back to the same route', () => {
+  const stations: Workstation[] = [{ id: 'st-1', code: 'ST-01', name: 'قص', operatorCount: 1 }];
+  const tasks: Task[] = [
+    { id: 't-1', code: 'OP-010', name: 'قص', duration: 40, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'low', modelIds: ['mA'] },
+    { id: 't-2', code: 'OP-020', name: 'لحام', duration: 30, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'low' },
+  ];
+  const csv = exportTasksToCSV(tasks, stations, routeModels);
+  assert.match(csv.split('\r\n')[0], /Models$/, 'the header carries the routing column');
+  assert.match(csv, /موديل أ/, 'the route is written as a part number, not an id');
+  const back = parseTasksCSV(csv, stations, routeModels);
+  assert.deepEqual(back.errors, []);
+  assert.deepEqual(back.tasks.map((task) => task.modelIds), [['mA'], undefined]);
+});
+
+test('a part number the line does not have is a row error, not a silent route', () => {
+  const stations: Workstation[] = [{ id: 'st-1', code: 'ST-01', name: 'قص', operatorCount: 1 }];
+  const header = 'Code,Name,Duration_s,Category,Station_Code,Predecessors,Ergonomics,Description,Required_Skills,Tools_And_Fixtures,Kind,Fixed,Zone,Apart_From,Models';
+  const csv = `${header}\r\nOP-010,قص,40,VA,ST-01,,low,,,,manual,no,,,موديل ج`;
+  const back = parseTasksCSV(csv, stations, routeModels);
+  assert.equal(back.tasks.length, 0);
+  assert.ok(back.errors.some((error) => error.includes('موديل ج')), `expected a row error: ${back.errors.join(' | ')}`);
+});
+
+test('a step routed to every model imports as a step with no route recorded', () => {
+  const stations: Workstation[] = [{ id: 'st-1', code: 'ST-01', name: 'قص', operatorCount: 1 }];
+  const header = 'Code,Name,Duration_s,Category,Station_Code,Predecessors,Ergonomics,Description,Required_Skills,Tools_And_Fixtures,Kind,Fixed,Zone,Apart_From,Models';
+  const csv = `${header}\r\nOP-010,قص,40,VA,ST-01,,low,,,,manual,no,,,موديل أ;موديل ب`;
+  const back = parseTasksCSV(csv, stations, routeModels);
+  assert.deepEqual(back.errors, []);
+  assert.equal(back.tasks[0].modelIds, undefined);
 });

@@ -58,7 +58,7 @@ export function ImportPanel({ project, readOnly, onApply }: {
           <button type="button" className={ghostButtonClass} disabled={readOnly} onClick={() => fileInput.current?.click()}>
             {t('Choose an Excel or CSV file')}
           </button>
-          <button type="button" className={ghostButtonClass} onClick={() => downloadFile(exportTasksToCSV(project.tasks, project.stations), `${project.name || 'line'}-tasks.csv`, 'text/csv;charset=utf-8')}>
+          <button type="button" className={ghostButtonClass} onClick={() => downloadFile(exportTasksToCSV(project.tasks, project.stations, project.models ?? []), `${project.name || 'line'}-tasks.csv`, 'text/csv;charset=utf-8')}>
             {t('Export the current tasks')}
           </button>
           <input ref={fileInput} type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={read} />
