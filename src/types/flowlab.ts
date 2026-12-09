@@ -101,6 +101,8 @@ export interface Task {
   kind?: 'manual' | 'machine';
   /** Units of raw material this step consumes per finished piece. Absent means not recorded, not zero. */
   materialPerUnit?: number;
+  /** This step is an inspection point: a piece is checked here before it moves on. */
+  inspectionPoint?: boolean;
   /** Tied to its station (a machine, a fixture, a jig): the optimizer never moves it. */
   fixedStation?: boolean;
   /** Tasks sharing a zone id must stand on the same station. */
@@ -161,6 +163,10 @@ export interface Workstation {
   bufferLimit?: number;
   /** Pieces per kanban card at this station. Absent means the limit cannot be turned into cards. */
   containerSize?: number;
+  /** Mean hours the station runs between breakdowns. Absent means not recorded. */
+  mtbfHours?: number;
+  /** Mean minutes it takes to bring the station back. Absent means not recorded. */
+  mttrMinutes?: number;
 }
 
 /** A skill level and the speed factor it applies to a stage's base time (1 = standard). */
