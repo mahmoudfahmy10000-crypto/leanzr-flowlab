@@ -44,6 +44,10 @@ export interface RevisionEntry { revision: number; note: string; createdAt: stri
 export interface StudyElementPayload {
   id: string; name: string; taskId?: string | null; rating: number; allowance: number;
   frequency: number; cycles: number[]; notes?: string;
+  /** VA / NVAR / NVA / walk / wait. Absent means the linked task decides. */
+  classification?: 'VA' | 'NVAR' | 'NVA' | 'walk' | 'wait';
+  /** A small JPEG data URL taken during the study, for the printed work instruction. */
+  photo?: string;
 }
 export interface StudyPayload {
   id: string; projectId: string; name: string; notes: string; status: string;

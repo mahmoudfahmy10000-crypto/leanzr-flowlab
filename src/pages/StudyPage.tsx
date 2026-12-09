@@ -6,6 +6,7 @@ import { useI18n } from '../i18n/index.tsx';
 import { flushQueuedStudies, queueStudy, queuedStudies, type QueuedStudy } from '../offline/studyQueue.ts';
 import { Banner, buttonClass, ghostButtonClass, inputClass, LanguageToggle, Spinner } from '../components/Shell.tsx';
 import { studyStandardTime } from '../../shared/study-math.mjs';
+import { downscalePhoto } from '../utils/photo.ts';
 import { navigate } from '../router.ts';
 
 const uid = () => (globalThis.crypto?.randomUUID?.() ?? `el-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -322,7 +323,12 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
       </header>
 
       <main className="mx-auto max-w-xl space-y-4 px-4 py-4">
-        <p className="text-xs text-slate-400">{t('Tap once per cycle. The times are kept on this phone even without a connection.')}</p>
+        <div className="flex items-center justify-between">
+          <p className="text-xs text-slate-400">{t('Tap once per cycle. The times are kept on this phone even without a connection.')}</p>
+          <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/sop/${studyId}`)}>
+            {t('Open the work instruction')}
+          </button>
+        </div>
 
         {elements.map((element) => {
           const row = local?.elements.find((entry) => entry.id === element.id);
@@ -356,6 +362,53 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
                   {tasks.map((task) => (<option key={task.id} value={task.id}>{task.code} · {task.name}</option>))}
                 </select>
               </label>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <label className="space-y-1">
+                  <span className="text-slate-400">{t('Step type')}</span>
+                  <select
+                    className={inputClass}
+                    value={element.classification ?? ''}
+                    onChange={(event) => patch(element.id, {
+                      classification: (event.target.value || undefined) as StudyElementPayload['classification'],
+                    })}
+                  >
+                    <option value="">{t('From the task')}</option>
+                    <option value="VA">{t('Adds value')}</option>
+                    <option value="NVAR">{t('Necessary, no value')}</option>
+                    <option value="NVA">{t('Waste')}</option>
+                    <option value="walk">{t('Walking')}</option>
+                    <option value="wait">{t('Waiting')}</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-400">{t('Photo')}</span>
+                  <label className={`${ghostButtonClass} flex w-full cursor-pointer items-center justify-center`}>
+                    {element.photo ? t('Replace the photo') : t('Take a photo')}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="sr-only"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (!file) return;
+                        void downscalePhoto(file)
+                          .then((photo) => patch(element.id, { photo }))
+                          .catch(() => setError(t('That photo could not be read. Take it again.')));
+                        event.target.value = '';
+                      }}
+                    />
+                  </label>
+                </label>
+              </div>
+              {element.photo && (
+                <div className="flex items-center gap-2">
+                  <img src={element.photo} alt="" className="h-16 w-16 rounded border border-slate-700 object-cover" />
+                  <button type="button" className="text-xs text-rose-300 underline" onClick={() => patch(element.id, { photo: undefined })}>
+                    {t('Remove the photo')}
+                  </button>
+                </div>
+              )}
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
                 <span>{t('Observations so far')}: {row?.n ?? 0}</span>
                 <span>{t('Observed mean')}: {row?.observedMean === null || row?.observedMean === undefined ? '—' : `${formatNumber(row.observedMean, 2)}s`}</span>

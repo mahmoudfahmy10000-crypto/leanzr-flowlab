@@ -18,6 +18,7 @@ import { SkillsPage } from './pages/SkillsPage.tsx';
 import { BoardPage } from './pages/BoardPage.tsx';
 import { LadderPage } from './pages/LadderPage.tsx';
 import { ChangeoverPage } from './pages/ChangeoverPage.tsx';
+import { SopPage } from './pages/SopPage.tsx';
 import { StudyPage } from './pages/StudyPage.tsx';
 import { ReportPage } from './pages/ReportPage.tsx';
 import { Spinner } from './components/Shell.tsx';
@@ -115,6 +116,9 @@ function AppInner() {
     }
     if (section === 'changeover') {
       return <ChangeoverPage projectId={id} onSignOut={signOut} />;
+    }
+    if (section === 'sop') {
+      return <SopPage projectId={id} studyId={third} onBack={() => navigate(`/p/${id}/study${third ? `/${third}` : ''}`)} />;
     }
     if (section === 'studio') {
       return (
