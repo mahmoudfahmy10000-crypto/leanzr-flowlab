@@ -32,7 +32,7 @@ test('a line with seven bad task categories reports one grouped line, not seven'
   assert.match(categoryIssues[0].message, /^7 tasks have a category/);
   assert.match(categoryIssues[0].message, /OP-010/);
   assert.doesNotMatch(categoryIssues[0].message, /OP-060/, 'the list stops at five codes');
-  assert.match(categoryIssues[0].message, /and 2 more like it/);
+  assert.match(categoryIssues[0].message, /OP-050 \+2/);
 });
 
 test('leveling that lands on a worse balance than RPW is named as the worse one', () => {

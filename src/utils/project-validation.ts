@@ -29,7 +29,9 @@ function add(issues: ValidationIssue[], code: string, path: string, message: str
  */
 function codeList(entries: { code: string }[]): string {
   const shown = entries.slice(0, 5).map((entry) => entry.code).join('، ');
-  return entries.length > 5 ? `${shown} ${tr('and {count} more like it', { count: entries.length - 5 })}` : shown;
+  // A bare +N keeps the code list one left-to-right run; an Arabic phrase inside it reorders
+  // the line when the reader's direction is right to left.
+  return entries.length > 5 ? `${shown} +${entries.length - 5}` : shown;
 }
 
 function checkText(value: unknown, path: string, issues: ValidationIssue[], allowEmpty = false) {
