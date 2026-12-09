@@ -1,4 +1,5 @@
 /** Shared deterministic engineering evaluator. A calculation never confers approval. */
+import { stationPace } from './shifts.ts';
 import type {
   OperatingParameters, Task, Workstation, LineCalculations, EngineeringReason,
 } from '../types/flowlab.ts';
@@ -16,9 +17,17 @@ export const ENGINEERING_ASSUMPTIONS = [
 /** Net scheduled seconds over the full demand period. */
 export function calculateAvailableTime(params: OperatingParameters): number {
   if (!params) return 0;
-  const { hoursPerShift, plannedDowntimeMinutesPerShift, shiftsPerDay, demandPeriodDays } = params;
-  if (![hoursPerShift, plannedDowntimeMinutesPerShift, shiftsPerDay, demandPeriodDays].every(Number.isFinite)) return 0;
-  const result = Math.max(0, hoursPerShift * 60 - plannedDowntimeMinutesPerShift) * 60 * shiftsPerDay * demandPeriodDays;
+  const { hoursPerShift, plannedDowntimeMinutesPerShift, shiftsPerDay, demandPeriodDays, shiftLengthsMinutes } = params;
+  if (![plannedDowntimeMinutesPerShift, demandPeriodDays].every(Number.isFinite)) return 0;
+  // A recorded shift plan is the truth about the day: each shift loses its own planned downtime.
+  // Without one, the typed hours and shift count stand, exactly as before.
+  const lengths = (shiftLengthsMinutes ?? []).filter((length) => Number.isFinite(length) && length > 0);
+  const minutesPerDay = lengths.length
+    ? lengths.reduce((total, length) => total + Math.max(0, length - plannedDowntimeMinutesPerShift), 0)
+    : (Number.isFinite(hoursPerShift) && Number.isFinite(shiftsPerDay)
+      ? Math.max(0, hoursPerShift * 60 - plannedDowntimeMinutesPerShift) * shiftsPerDay
+      : Number.NaN);
+  const result = minutesPerDay * 60 * demandPeriodDays;
   return Number.isFinite(result) && result > 0 ? result : 0;
 }
 
@@ -112,7 +121,10 @@ export function calculateLineMetrics(
     const stationOperators = Number.isFinite(recorded) && (recorded as number) > 0
       ? (recorded as number)
       : Math.max(1, Math.floor(Number.isFinite(station.operatorCount) ? station.operatorCount : 1));
-    const stationCycleTime = manualWorkContent / stationOperators + machineWorkContent;
+    // The station's recorded pace against standard scales its cycle; an unrecorded rate leaves the
+    // nominal time alone rather than assuming a pace nobody entered.
+    const pace = stationPace(station).factor;
+    const stationCycleTime = (manualWorkContent / stationOperators + machineWorkContent) * pace;
     if (stationCycleTime > bottleneckCycleTime) {
       bottleneckCycleTime = stationCycleTime;
       bottleneckStationId = station.id;

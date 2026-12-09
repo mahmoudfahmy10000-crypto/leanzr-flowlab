@@ -3,12 +3,15 @@
  */
 
 import React, { useEffect, useId, useState } from 'react';
-import { OperatingParameters } from '../types/flowlab.ts';
+import { FactoryCalendar, OperatingParameters, ShiftPlanEntry } from '../types/flowlab.ts';
 import { calculateAvailableTime, calculateTaktTime, calculateTargetCycleTime } from '../utils/engineering-math.ts';
 import { Check, Calculator } from 'lucide-react';
 import { Modal } from './Modal.tsx';
 import { validateOperatingParameters } from '../utils/project-validation.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { recordedShifts, weekdayName } from '../utils/shifts.ts';
+
+const uid = () => (globalThis.crypto?.randomUUID?.() ?? `shift-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 interface OperatingParamsModalProps {
   isOpen: boolean;
@@ -16,6 +19,12 @@ interface OperatingParamsModalProps {
   params: OperatingParameters;
   onSaveParams: (params: OperatingParameters) => boolean | void;
   saveError?: string | null;
+  /** The plant's recorded shift plan. Absent means it is not recorded. */
+  shiftPlan?: ShiftPlanEntry[];
+  /** The days the plant runs. Absent means it is not recorded. */
+  calendar?: FactoryCalendar;
+  /** Saves the shift plan and calendar beside the parameters. */
+  onSaveShifts?: (plan: ShiftPlanEntry[], calendar: FactoryCalendar | undefined) => boolean | void;
 }
 
 export const OperatingParamsModal: React.FC<OperatingParamsModalProps> = ({
@@ -24,9 +33,15 @@ export const OperatingParamsModal: React.FC<OperatingParamsModalProps> = ({
   params,
   onSaveParams,
   saveError,
+  shiftPlan = [],
+  calendar,
+  onSaveShifts,
 }) => {
-  const { t } = useI18n();
+  const { t, formatNumber, locale } = useI18n();
   const [formData, setFormData] = useState<OperatingParameters>({ ...params });
+  const [shifts, setShifts] = useState<ShiftPlanEntry[]>(shiftPlan);
+  const [workingDays, setWorkingDays] = useState<number[]>(calendar?.workingDays ?? []);
+  const [holidays, setHolidays] = useState<string>((calendar?.holidays ?? []).join(', '));
   const [errors, setErrors] = useState<string[]>([]);
   const [submissionFailed, setSubmissionFailed] = useState(false);
   const fieldId = useId();
@@ -34,9 +49,12 @@ export const OperatingParamsModal: React.FC<OperatingParamsModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setFormData({ ...params });
+    setShifts(shiftPlan);
+    setWorkingDays(calendar?.workingDays ?? []);
+    setHolidays((calendar?.holidays ?? []).join(', '));
     setErrors([]);
     setSubmissionFailed(false);
-  }, [params, isOpen]);
+  }, [params, shiftPlan, calendar, isOpen]);
 
   if (!isOpen) return null;
 
@@ -54,9 +72,29 @@ export const OperatingParamsModal: React.FC<OperatingParamsModalProps> = ({
       setErrors(draftIssues.map((issue) => issue.message));
       return;
     }
-    if (onSaveParams({ ...formData }) === false) {
+    // A recorded shift plan becomes the day's available time, so the shift count follows it and
+    // the typed hours stop being the source of truth. With no plan recorded nothing changes.
+    const recorded = recordedShifts(shifts);
+    const lengths = recorded.length ? recorded.map((shift) => shift.lengthMinutes) : undefined;
+    const nextParams: OperatingParameters = {
+      ...formData,
+      shiftLengthsMinutes: lengths,
+      shiftsPerDay: lengths ? lengths.length : formData.shiftsPerDay,
+    };
+    if (onSaveParams(nextParams) === false) {
       setSubmissionFailed(true);
       return;
+    }
+    if (onSaveShifts) {
+      const cleanDays = [...new Set(workingDays)].sort((a, b) => a - b);
+      const cleanHolidays = holidays.split(',').map((entry) => entry.trim()).filter((entry) => /^\d{4}-\d{2}-\d{2}$/.test(entry));
+      const nextCalendar: FactoryCalendar | undefined = cleanDays.length
+        ? { workingDays: cleanDays, holidays: cleanHolidays }
+        : undefined;
+      if (onSaveShifts(recorded, nextCalendar) === false) {
+        setSubmissionFailed(true);
+        return;
+      }
     }
     onClose();
   };
@@ -198,6 +236,92 @@ export const OperatingParamsModal: React.FC<OperatingParamsModalProps> = ({
                 className="w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs font-mono text-white focus:outline-none focus:border-cyan-400"
               />
               <span className="text-[10px] text-slate-500 mt-0.5 block">{t('Reduces Target CT below Takt (e.g. 10%)')}</span>
+            </div>
+          </div>
+
+          {/* Shifts and the working week */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-200">{t('Shifts')}</span>
+              <button
+                type="button"
+                className="text-xs text-cyan-300 underline"
+                onClick={() => setShifts([...shifts, { id: uid(), name: t('Shift'), startMinute: 8 * 60, lengthMinutes: 480 }])}
+              >{t('Add shift')}</button>
+            </div>
+            <p className="mt-0.5 text-[10px] text-slate-500">
+              {t('A recorded shift plan sets the day\'s available time, shift by shift, each one losing its own planned downtime. With no plan the hours and shift count above stand.')}
+            </p>
+            {shifts.length === 0 && <p className="mt-1 text-[11px] text-amber-300">{t('No shift plan recorded yet.')}</p>}
+            {shifts.map((shift, index) => (
+              <div key={shift.id} className="mt-2 flex flex-wrap items-end gap-2">
+                <label className="text-xs">
+                  <span className="block text-[10px] text-slate-400">{t('Shift name')}</span>
+                  <input
+                    className="w-28 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white"
+                    value={shift.name}
+                    onChange={(event) => setShifts(shifts.map((entry, at) => (at === index ? { ...entry, name: event.target.value } : entry)))}
+                  />
+                </label>
+                <label className="text-xs">
+                  <span className="block text-[10px] text-slate-400">{t('Starts at (minute)')}</span>
+                  <input
+                    type="number" min={0} max={1439} step={1}
+                    className="w-24 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-mono text-white"
+                    value={shift.startMinute}
+                    onChange={(event) => setShifts(shifts.map((entry, at) => (at === index ? { ...entry, startMinute: event.target.valueAsNumber } : entry)))}
+                  />
+                </label>
+                <label className="text-xs">
+                  <span className="block text-[10px] text-slate-400">{t('Length (min)')}</span>
+                  <input
+                    type="number" min={1} step={1}
+                    className="w-24 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-mono text-white"
+                    value={shift.lengthMinutes}
+                    onChange={(event) => setShifts(shifts.map((entry, at) => (at === index ? { ...entry, lengthMinutes: event.target.valueAsNumber } : entry)))}
+                  />
+                </label>
+                <button type="button" className="pb-1 text-xs text-rose-300 underline" onClick={() => setShifts(shifts.filter((_, at) => at !== index))}>
+                  {t('Delete')}
+                </button>
+              </div>
+            ))}
+            {shifts.length > 0 && (
+              <p className="mt-2 text-[10px] text-slate-400">
+                {t('{count} shifts, {minutes} minutes scheduled a day before downtime.', {
+                  count: formatNumber(recordedShifts(shifts).length, 0),
+                  minutes: formatNumber(recordedShifts(shifts).reduce((total, shift) => total + shift.lengthMinutes, 0), 0),
+                })}
+              </p>
+            )}
+            <div className="mt-3 border-t border-slate-800 pt-2">
+              <span className="text-xs font-semibold text-slate-200">{t('Working days')}</span>
+              <p className="mt-0.5 text-[10px] text-slate-500">
+                {t('The weekdays the plant runs. A recorded calendar replaces the working-days figure in money settings for the month.')}
+              </p>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {[0, 1, 2, 3, 4, 5, 6].map((day) => (
+                  <label key={day} className="flex items-center gap-1 text-[11px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={workingDays.includes(day)}
+                      onChange={(event) => setWorkingDays(event.target.checked
+                        ? [...workingDays, day]
+                        : workingDays.filter((entry) => entry !== day))}
+                    />
+                    {weekdayName(day, locale)}
+                  </label>
+                ))}
+              </div>
+              <label className="mt-2 block text-xs">
+                <span className="block text-[10px] text-slate-400">{t('Holidays (YYYY-MM-DD, comma separated)')}</span>
+                <input
+                  className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-mono text-white"
+                  value={holidays}
+                  placeholder="2026-01-07, 2026-04-25"
+                  onChange={(event) => setHolidays(event.target.value)}
+                />
+              </label>
             </div>
           </div>
 

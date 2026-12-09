@@ -1,6 +1,6 @@
 /** The engineering studio: the existing engine and views, wrapped in the new shell. */
 import React, { useMemo, useState } from 'react';
-import type { FlowProject, OperatingParameters, Scenario, Task, Workstation } from '../types/flowlab.ts';
+import type { FactoryCalendar, FlowProject, OperatingParameters, Scenario, ShiftPlanEntry, Task, Workstation } from '../types/flowlab.ts';
 import { crewRosterFor, stationPeopleFor } from '../utils/evaluate.ts';
 import { calculateLineMetrics } from '../utils/engineering-math.ts';
 import { validateProject } from '../utils/project-validation.ts';
@@ -124,6 +124,13 @@ export function StudioWorkspace({
 
   const saveParams = (operatingParams: OperatingParameters): boolean => {
     void commit({ ...project, operatingParams });
+    return true;
+  };
+
+  // The shift plan and the calendar are the plant's own clock: saved beside the parameters so the
+  // engine reads them, and cleared when the plant stops recording them.
+  const saveShifts = (shiftPlan: ShiftPlanEntry[], calendar: FactoryCalendar | undefined): boolean => {
+    void commit({ ...project, shiftPlan, calendar });
     return true;
   };
 
@@ -319,6 +326,9 @@ export function StudioWorkspace({
         params={project.operatingParams}
         onSaveParams={saveParams}
         saveError={saveError}
+        shiftPlan={project.shiftPlan ?? []}
+        calendar={project.calendar}
+        onSaveShifts={saveShifts}
       />
       <OptimizerModal
         isOpen={optimizerOpen}

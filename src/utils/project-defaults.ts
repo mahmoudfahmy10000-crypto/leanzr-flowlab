@@ -4,6 +4,7 @@ import { evBatteryModuleProject } from './sample-projects.ts';
 import { egyptianSampleProject } from './sample-line.ts';
 import { DEFAULT_COSTING } from '../../shared/money-math.mjs';
 import { DEFAULT_SKILL_LEVELS } from '../../shared/labour-model.mjs';
+import { calendarWorkingDaysFor } from './shifts.ts';
 
 /** The default levels, named the way the people on the line say them. The ids stay stable. */
 const LEVEL_NAMES_AR: Record<string, string> = { beginner: 'مبتدئ', intermediate: 'متوسط', expert: 'خبير' };
@@ -27,13 +28,16 @@ export interface PreparedProject extends FlowProject {
 }
 
 /** Fill the labour and costing fields a project created before this model would not have. */
-export function withDefaults(project: FlowProject): PreparedProject {
+export function withDefaults(project: FlowProject, today: Date = new Date()): PreparedProject {
+  // A recorded calendar is the truth about the month: its working days replace the typed number.
+  const costingBase = project.costing ?? defaultCosting(project);
+  const calendarDays = calendarWorkingDaysFor(project, today);
   return {
     ...project,
     skillLevels: project.skillLevels?.length ? project.skillLevels : defaultSkillLevels(),
     workers: project.workers ?? [],
     stationWorkers: project.stationWorkers ?? {},
-    costing: project.costing ?? defaultCosting(project),
+    costing: calendarDays && calendarDays > 0 ? { ...costingBase, workingDaysPerMonth: calendarDays } : costingBase,
     stations: project.stations.map((station) => ({ ...station, labourMode: station.labourMode ?? 'fixed' })),
   };
 }

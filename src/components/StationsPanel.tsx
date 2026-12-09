@@ -3,13 +3,14 @@ import React from 'react';
 import type { FlowProject, Workstation } from '../types/flowlab.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { Banner, inputClass } from './Shell.tsx';
+import { stationPace } from '../utils/shifts.ts';
 
 export function StationsPanel({ project, readOnly, onChange }: {
   project: FlowProject;
   readOnly: boolean;
   onChange: (next: FlowProject) => void;
 }) {
-  const { t } = useI18n();
+  const { t, formatNumber } = useI18n();
   const stations = project.stations ?? [];
   const update = (id: string, patch: Partial<Workstation>) => {
     onChange({
@@ -47,6 +48,25 @@ export function StationsPanel({ project, readOnly, onChange }: {
                 value={station.operatorCount}
                 onChange={(event) => update(station.id, { operatorCount: Math.max(1, Math.floor(Number(event.target.value) || 1)) })}
               />
+            </label>
+            <label className="text-sm">
+              <span className="block text-xs text-slate-400">{t('Performance rate')}</span>
+              <input
+                type="number" min={1} step={1} className={inputClass} disabled={readOnly}
+                placeholder={t('Not recorded')}
+                value={Number.isFinite(station.performanceRate) ? (station.performanceRate as number) : ''}
+                onChange={(event) => {
+                  const rate = event.target.valueAsNumber;
+                  update(station.id, Number.isFinite(rate) && rate > 0 ? { performanceRate: rate } : { performanceRate: undefined });
+                }}
+              />
+              <span className="mt-0.5 block text-[10px] text-slate-500">
+                {stationPace(station).recorded
+                  ? t('Recorded pace: this station takes {factor} times the standard time a unit.', {
+                    factor: formatNumber(stationPace(station).factor, 2),
+                  })
+                  : t('No rate recorded, so the station keeps its standard time.')}
+              </span>
             </label>
             <label className="text-sm">
               <span className="block text-xs text-slate-400">{t('Skills')}</span>

@@ -1,0 +1,89 @@
+/**
+ * The plant's own clock: the shifts it runs, the days it runs them, and how fast each station
+ * actually goes.
+ *
+ * These are inputs the engine then reads, not a second calculation. A shift plan turns into the
+ * day's available time, the calendar turns into the month's working days, and a station's recorded
+ * performance rate scales that station's cycle. Anything not recorded stays unrecorded: no shift
+ * plan means the typed hours stand, no calendar means the typed working days stand, and a station
+ * with no rate keeps its nominal time with the screen saying the rate is not recorded.
+ */
+import type { FactoryCalendar, OperatingParameters, ShiftPlanEntry, Workstation } from '../types/flowlab.ts';
+
+const WEEKDAY_NAMES_AR = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
+const WEEKDAY_NAMES_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export const weekdayName = (day: number, locale: 'ar' | 'en'): string =>
+  (locale === 'ar' ? WEEKDAY_NAMES_AR : WEEKDAY_NAMES_EN)[day] ?? '';
+
+/** Shifts that carry a real length. Empty means the plant has not recorded its shift plan. */
+export function recordedShifts(shifts?: ShiftPlanEntry[] | null): ShiftPlanEntry[] {
+  return (shifts ?? []).filter((shift) => Number.isFinite(shift.lengthMinutes) && shift.lengthMinutes > 0);
+}
+
+/** The day's shift lengths in minutes, or null when no plan is recorded. */
+export function shiftLengths(shifts?: ShiftPlanEntry[] | null): number[] | null {
+  const recorded = recordedShifts(shifts);
+  return recorded.length ? recorded.map((shift) => shift.lengthMinutes) : null;
+}
+
+/** Total minutes the plant is scheduled to run in one day, before downtime. Null when unknown. */
+export function scheduledMinutesPerDay(params: OperatingParameters): number | null {
+  const lengths = params.shiftLengthsMinutes;
+  if (lengths && lengths.length && lengths.every((length) => Number.isFinite(length) && length > 0)) {
+    return lengths.reduce((total, length) => total + length, 0);
+  }
+  if (Number.isFinite(params.hoursPerShift) && Number.isFinite(params.shiftsPerDay)) {
+    return params.hoursPerShift * 60 * params.shiftsPerDay;
+  }
+  return null;
+}
+
+/** The weekdays the plant runs, or null when no calendar is recorded. */
+export function recordedWorkingDays(calendar?: FactoryCalendar | null): number[] | null {
+  const days = (calendar?.workingDays ?? []).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
+  return days.length ? [...new Set(days)].sort((a, b) => a - b) : null;
+}
+
+/**
+ * Working days in one month: the recorded weekdays that fall in it, less the recorded holidays
+ * that fall on a working weekday. Null when the plant has not recorded its calendar.
+ */
+export function workingDaysInMonth(calendar: FactoryCalendar | null | undefined, year: number, month: number): number | null {
+  const days = recordedWorkingDays(calendar);
+  if (!days || !Number.isInteger(year) || !Number.isInteger(month)) return null;
+  const holidays = new Set((calendar?.holidays ?? []).filter((day) => typeof day === 'string'));
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  let count = 0;
+  for (let day = 1; day <= last; day += 1) {
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (!days.includes(date.getUTCDay())) continue;
+    const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    if (holidays.has(key)) continue;
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * A station's recorded pace as a time multiplier: a rate of 100 is standard, 90 means the station
+ * takes 1/0.9 as long as standard. Unrecorded stays 1 with recorded false, so the engine keeps the
+ * nominal time instead of assuming a pace nobody entered.
+ */
+export function stationPace(station: Workstation): { factor: number; recorded: boolean } {
+  const rate = station.performanceRate;
+  if (Number.isFinite(rate) && (rate as number) > 0) return { factor: 100 / (rate as number), recorded: true };
+  return { factor: 1, recorded: false };
+}
+
+/** Working days in the month a given date falls in, from the project's calendar. Null when unrecorded. */
+export function calendarWorkingDaysFor(
+  project: { calendar?: FactoryCalendar | null }, date: Date = new Date(),
+): number | null {
+  return workingDaysInMonth(project.calendar, date.getUTCFullYear(), date.getUTCMonth() + 1);
+}
+
+/** Station codes with no performance rate recorded, so a screen can say which ones are nominal. */
+export function stationsWithoutRate(stations: Workstation[]): string[] {
+  return stations.filter((station) => !stationPace(station).recorded).map((station) => station.code);
+}

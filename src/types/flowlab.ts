@@ -134,6 +134,11 @@ export interface Workstation {
   labourMode?: 'fixed' | 'variable';
   /** A machine cell: it keeps the tasks it has and receives nothing from the optimizer. */
   fixed?: boolean;
+  /**
+   * The pace the station really runs at, as a percentage of standard: 100 is standard, 90 means it
+   * takes 1/0.9 as long. Absent means the rate is not recorded and the nominal time stands.
+   */
+  performanceRate?: number;
   /** Capabilities present at this station. Empty or absent means not recorded, not "no skills". */
   skills?: string[];
   /** Physical position along the conveyor/cell (1-based). */
@@ -183,6 +188,8 @@ export interface OperatingParameters {
   demandUnitsPerPeriod: number; // e.g. 450 units
   demandPeriodDays: number; // typically 1 day
   shiftsPerDay: number; // e.g. 2 shifts
+  /** The recorded length of each shift in the day. When present it sets the day's available time. */
+  shiftLengthsMinutes?: number[];
   hoursPerShift: number; // e.g. 8.0 hours
   plannedDowntimeMinutesPerShift: number; // e.g. 40 minutes (lunch, 2x 10m breaks, 10m 5S)
   oeeTargetPercent: number; // e.g. 85%
@@ -260,6 +267,26 @@ export interface LineCalculations {
   }[];
 }
 
+/** One shift as the plant runs it: a name, when it starts, and how long it lasts. */
+export interface ShiftPlanEntry {
+  id: string;
+  name: string;
+  /** Minutes after midnight the shift starts. */
+  startMinute: number;
+  /** Minutes the shift is scheduled for, before planned downtime. */
+  lengthMinutes: number;
+}
+
+/**
+ * The days the plant actually runs: weekday numbers (0 = Sunday) plus dated holidays. Absent means
+ * the calendar is not recorded and the working-days figure in money settings stands.
+ */
+export interface FactoryCalendar {
+  workingDays: number[];
+  /** Holidays as YYYY-MM-DD. A holiday on a non-working weekday changes nothing. */
+  holidays?: string[];
+}
+
 export interface Scenario {
   id: string;
   name: string;
@@ -305,6 +332,10 @@ export interface FlowProject {
   stations: Workstation[];
   tasks: Task[];
   scenarios: Scenario[];
+  /** The plant's shift plan. Absent means it is not recorded. */
+  shiftPlan?: ShiftPlanEntry[];
+  /** The days the plant runs. Absent means the calendar is not recorded. */
+  calendar?: FactoryCalendar;
   /** Part numbers sharing this line, with their share of the volume. */
   models?: ProductModel[];
   activeScenarioId?: string;
