@@ -38,6 +38,9 @@ export function deviationOf(day: LossDay): number | null {
 
 export interface MonthlyLoss {
   month: string;
+  /** The price the money is computed at, and whether it is the seeded default rather than the plant's. */
+  pricePerUnit: number | null;
+  priceIsDefault: boolean;
   days: LossDay[];
   recordedDays: number;
   lostUnits: number;
@@ -97,10 +100,14 @@ export function monthlyLoss(project: FlowProject, month: string): MonthlyLoss {
   const savedUnits = days.reduce((total, day) => total + (day.savedUnits ?? 0), 0);
   const overtimeMinutes = days.reduce((total, day) => total + (day.overtimeMinutes ?? 0), 0);
 
-  const priced = days.filter((day) => day.pricePerUnit > 0);
-  const marginOf = (day: LossDay) => Math.max(0, day.pricePerUnit - day.materialPerUnit);
+  // A day keeps the price it was recorded at. A day recorded before a price existed is valued at
+  // the line's current price, so the month is not left blank by an old entry.
+  const projectPrice = prepared.costing.pricePerUnit ?? 0;
+  const priceOf = (day: LossDay) => (day.pricePerUnit > 0 ? day.pricePerUnit : projectPrice);
+  const priced = days.filter((day) => priceOf(day) > 0);
+  const marginOf = (day: LossDay) => Math.max(0, priceOf(day) - day.materialPerUnit);
   const money = (pick: (day: LossDay) => number | null) => (priced.length
-    ? Math.round(days.reduce((total, day) => total + (day.pricePerUnit > 0 ? (pick(day) ?? 0) * marginOf(day) : 0), 0))
+    ? Math.round(days.reduce((total, day) => total + (priceOf(day) > 0 ? (pick(day) ?? 0) * marginOf(day) : 0), 0))
     : null);
 
   const byStation = new Map<string, number>();
@@ -112,6 +119,8 @@ export function monthlyLoss(project: FlowProject, month: string): MonthlyLoss {
 
   return {
     month,
+    pricePerUnit: priced.length ? projectPrice : null,
+    priceIsDefault: Boolean(prepared.costing.priceIsDefault) || projectPrice === 0,
     days,
     recordedDays: days.length,
     lostUnits,

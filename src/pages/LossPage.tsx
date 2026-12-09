@@ -12,13 +12,17 @@ import { useI18n } from '../i18n/index.tsx';
 import { Banner, LanguageToggle, Spinner, buttonClass, ghostButtonClass } from '../components/Shell.tsx';
 import { dayKey, deviationOf, logKey, monthOf, monthlyLoss, snapshotDay } from '../utils/loss-report.ts';
 import { navigate } from '../router.ts';
+import { formatLongDate } from '../utils/dates.ts';
+import { withDefaults } from '../utils/project-defaults.ts';
+import { signedText } from '../utils/format.ts';
 
 export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOut: () => void }) {
-  const { t, formatNumber, formatMoney } = useI18n();
+  const { t, formatNumber, formatMoney, locale } = useI18n();
   const { state, load, save } = useProject(projectId);
   const [month, setMonth] = useState(() => monthOf(dayKey(new Date())));
   const [note, setNote] = useState<string | null>(null);
   const [made, setMade] = useState('');
+  const [priceDraft, setPriceDraft] = useState('');
   const project = state.project;
   const report = useMemo(() => (project ? monthlyLoss(project, month) : null), [project, month]);
 
@@ -44,6 +48,20 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
       t('Pieces made for {date} recorded', { date: today }),
     );
     setNote(outcome.ok ? null : t('That day was not saved to the server. It stays on this screen only.'));
+  };
+
+  // The price the money is computed at, editable right here so it can be filled in later.
+  const price = project?.costing?.pricePerUnit ?? 0;
+  useEffect(() => { setPriceDraft(price > 0 ? String(price) : ''); }, [price]);
+  const savePrice = async () => {
+    if (!project) return;
+    const value = Number(priceDraft);
+    if (!Number.isFinite(value) || value < 0) return;
+    const outcome = await save(
+      { ...project, costing: { ...(project.costing ?? withDefaults(project).costing), pricePerUnit: value, priceIsDefault: false } },
+      t('Selling price saved'),
+    );
+    setNote(outcome.ok ? null : t('That price was not saved to the server. It stays on this screen only.'));
   };
 
   const recordToday = async () => {
@@ -99,11 +117,37 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
       <main className="mx-auto max-w-4xl space-y-4 px-4 py-5">
         {note && <Banner tone="warn">{note}</Banner>}
 
+        <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+          <h2 className="text-sm font-semibold">{t('Selling price per piece')}</h2>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs">
+              <span className="block text-[10px] text-slate-400">{t('Price per piece')}</span>
+              <input
+                type="number" min={0} step={0.5}
+                className="w-28 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-sm font-mono text-white"
+                value={priceDraft}
+                placeholder={t('Not recorded')}
+                onChange={(event) => setPriceDraft(event.target.value)}
+              />
+            </label>
+            <button type="button" className={buttonClass} onClick={() => void savePrice()}>{t('Save the price')}</button>
+          </div>
+          <p className={`text-xs ${report.priceIsDefault ? 'text-amber-300' : 'text-slate-400'}`}>
+            {report.priceIsDefault
+              ? t('The money below uses a default assumption of {price} {currency} a piece, not a price you gave. Type your own above and the pounds become yours.', {
+                price: formatNumber(price, 0), currency: report.currency,
+              })
+              : t('The money below uses {price} {currency} a piece, the price you recorded.', {
+                price: formatNumber(price, 0), currency: report.currency,
+              })}
+          </p>
+        </section>
+
         <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/40 p-3">
           <div className="text-sm text-slate-300">
             {recorded
-              ? t('Today ({date}) is recorded. The month includes it.', { date: today })
-              : t('Today ({date}) is not recorded yet. Recording takes the plan as it stands on the morning screen.', { date: today })}
+              ? t('Today ({date}) is recorded. The month includes it.', { date: formatLongDate(new Date(), locale, true) })
+              : t('Today ({date}) is not recorded yet. Recording takes the plan as it stands on the morning screen.', { date: formatLongDate(new Date(), locale, true) })}
           </div>
           <button type="button" className={buttonClass} onClick={() => void recordToday()}>
             {recorded ? t('Record today again') : t('Record today')}
@@ -136,7 +180,7 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
                 <span className="text-xs text-slate-300">
                   {t('Made {made}, difference {difference} against the plan.', {
                     made: todayEntry.madeUnits === null || todayEntry.madeUnits === undefined ? '—' : formatNumber(todayEntry.madeUnits, 0),
-                    difference: todayDeviation === null ? '—' : formatNumber(todayDeviation, 0),
+                    difference: signedText(todayDeviation, formatNumber),
                   })}
                 </span>
               )}
@@ -197,7 +241,7 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
                 <tbody>
                   {report.days.map((entry) => (
                     <tr key={entry.date} className="border-t border-slate-800">
-                      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{entry.date}</td>
+                      <td className="whitespace-nowrap px-3 py-2">{formatLongDate(new Date(entry.date), locale, true)}</td>
                       <td className="px-3 py-2">{shiftName(entry.shiftId)}</td>
                       <td className="px-3 py-2">{entry.absentNames.length ? entry.absentNames.join('، ') : '—'}</td>
                       <td className="px-3 py-2 tabular-nums">{entry.plannedUnits === null ? '—' : formatNumber(entry.plannedUnits, 0)}</td>
@@ -206,7 +250,7 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
                       <td className="px-3 py-2 tabular-nums">{entry.savedUnits === null ? '—' : formatNumber(entry.savedUnits, 0)}</td>
                       <td className="px-3 py-2 tabular-nums">{entry.madeUnits === null || entry.madeUnits === undefined ? '—' : formatNumber(entry.madeUnits, 0)}</td>
                       <td className={`px-3 py-2 tabular-nums ${deviationOf(entry) !== null && (deviationOf(entry) as number) < 0 ? 'text-rose-300' : ''}`}>
-                        {deviationOf(entry) === null ? '—' : formatNumber(deviationOf(entry) as number, 0)}
+                        {signedText(deviationOf(entry), formatNumber)}
                       </td>
                       <td className="px-3 py-2 tabular-nums">{entry.overtimeMinutes === null ? '—' : formatNumber(entry.overtimeMinutes, 0)}</td>
                     </tr>

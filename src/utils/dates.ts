@@ -4,8 +4,10 @@
  */
 export type DateLocale = 'ar' | 'en';
 
-export function formatLongDate(date: Date, locale: DateLocale): string {
-  return date.toLocaleDateString(locale === 'ar' ? 'ar-EG' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+export function formatLongDate(date: Date, locale: DateLocale, withYear = false): string {
+  return date.toLocaleDateString(locale === 'ar' ? 'ar-EG' : 'en-GB', {
+    weekday: 'long', day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}),
+  });
 }
 
 export function formatShortTime(date: Date, locale: DateLocale): string {

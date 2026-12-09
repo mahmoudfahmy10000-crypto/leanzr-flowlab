@@ -56,10 +56,18 @@ export function MoneyPanel({ project, readOnly, onChange }: {
             value={costing.overheadPercent}
             onChange={(event) => setCosting({ overheadPercent: Number(event.target.value) || 0 })} />
         </Field>
-        <Field label={t('Selling price per piece')} hint={`${currencyLabel(costing.currency, locale)} ${t('what one piece sells for')}`}>
+        <Field
+          label={t('Selling price per piece')}
+          hint={costing.priceIsDefault
+            ? t('{price} {currency} is a default assumption, not a price you gave. Type your own and the assumption label goes away.', {
+              price: formatNumber(costing.pricePerUnit ?? 0, 0),
+              currency: currencyLabel(costing.currency, locale),
+            })
+            : `${currencyLabel(costing.currency, locale)} ${t('what one piece sells for')}`}
+        >
           <input className={inputClass} type="number" min="0" step="0.5" disabled={readOnly}
             value={costing.pricePerUnit ?? 0}
-            onChange={(event) => setCosting({ pricePerUnit: Number(event.target.value) || 0 })} />
+            onChange={(event) => setCosting({ pricePerUnit: Number(event.target.value) || 0, priceIsDefault: false })} />
         </Field>
         <Field label={t('Material')} hint={`${currencyLabel(costing.currency, locale)} ${t('per unit')}`}>
           <input className={inputClass} type="number" min="0" step="0.5" disabled={readOnly}

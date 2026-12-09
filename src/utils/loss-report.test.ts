@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { FlowProject, LossDay } from '../types/flowlab.ts';
+import type { CostingSettings, FlowProject, LossDay } from '../types/flowlab.ts';
 import { sampleProjects } from './sample-projects.ts';
 import { withDefaults } from './project-defaults.ts';
 import { dayKey, deviationOf, logKey, monthlyLoss, snapshotDay } from './loss-report.ts';
@@ -36,19 +36,30 @@ test('a month adds up the days that belong to it and nothing else', () => {
   assert.equal(report.overtimeMinutes, 30);
 });
 
-test('money is contribution lost, and only the days with a price are counted', () => {
+test('money is contribution lost at the day\'s own price, falling back to the line price', () => {
+  // A day keeps the price it was recorded at; a day recorded before a price existed is valued at
+  // the line's current price, so an old entry does not blank the month.
   const report = monthlyLoss(project(log), '2026-12');
-  assert.equal(report.lostMoney, (100 + 50) * 60, 'the day with no price contributes pieces but no pounds');
-  assert.equal(report.savedMoney, 40 * 60);
+  assert.equal(report.lostMoney, 175 * 60);
+  assert.equal(report.savedMoney, 50 * 60);
   assert.equal(report.overtimeMoney, 30, 'half an hour at sixty an hour');
 });
 
 test('a month with no price recorded claims no money at all', () => {
   const unpriced = log.map((entry) => ({ ...entry, pricePerUnit: 0 }));
-  const report = monthlyLoss(project(unpriced), '2026-12');
+  const base = project(unpriced);
+  const report = monthlyLoss({ ...base, costing: { ...base.costing, pricePerUnit: 0, priceIsDefault: false } as CostingSettings }, '2026-12');
   assert.equal(report.lostMoney, null);
   assert.equal(report.savedMoney, null);
   assert.equal(report.lostUnits, 175, 'the pieces are still counted');
+});
+
+test('the seeded selling price is reported as an assumption until the plant edits it', () => {
+  const base = project(log);
+  const seeded = monthlyLoss({ ...base, costing: { ...base.costing, pricePerUnit: 50, priceIsDefault: true } as CostingSettings }, '2026-12');
+  assert.equal(seeded.priceIsDefault, true);
+  const owned = monthlyLoss({ ...base, costing: { ...base.costing, pricePerUnit: 50, priceIsDefault: false } as CostingSettings }, '2026-12');
+  assert.equal(owned.priceIsDefault, false);
 });
 
 test('the station that cost the most is named, by pieces', () => {

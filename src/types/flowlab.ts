@@ -120,6 +120,8 @@ export interface ProductModel {
   mixPercent: number;
   /** Minutes the line needs to switch *into* this model. The first model of a run pays none. */
   changeoverMinutes?: number;
+  /** The day this model's order is due, as YYYY-MM-DD. Absent means no due date is recorded. */
+  dueDate?: string;
 }
 
 export interface Workstation {
@@ -176,6 +178,11 @@ export interface CostingSettings {
   labourRatePerHour: number;
   /** What one piece sells for. Absent or zero means unknown, and no money is claimed. */
   pricePerUnit?: number;
+  /**
+   * True while the selling price is the default we seeded, not a number the plant gave us. The
+   * screens label the money as an assumption until somebody edits it.
+   */
+  priceIsDefault?: boolean;
   overheadPercent: number;
   materialPerUnit: number;
   paidHoursPerShift: number;

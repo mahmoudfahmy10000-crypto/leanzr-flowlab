@@ -12,10 +12,15 @@ const LEVEL_NAMES_AR: Record<string, string> = { beginner: 'مبتدئ', interme
 export const defaultSkillLevels = (): SkillLevel[] =>
   DEFAULT_SKILL_LEVELS.map((level) => ({ ...level, name: LEVEL_NAMES_AR[level.id] ?? level.name }));
 
+/** The selling price we seed until the plant gives its own. Marked so no screen presents it as fact. */
+export const DEFAULT_SELLING_PRICE = 50;
+
 export const defaultCosting = (project: FlowProject): CostingSettings => ({
   ...DEFAULT_COSTING,
   paidHoursPerShift: project.operatingParams?.hoursPerShift ?? 8,
   shiftsPerDay: project.operatingParams?.shiftsPerDay ?? 1,
+  pricePerUnit: DEFAULT_SELLING_PRICE,
+  priceIsDefault: true,
   currency: 'EGP',
 });
 

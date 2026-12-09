@@ -10,6 +10,7 @@ import { absenceSentence } from '../components/AbsencePanel.tsx';
 import { minuteLabel, recordedShifts, shiftCapacity, shiftWindow } from '../utils/shifts.ts';
 import { stationPeopleFor } from '../utils/evaluate.ts';
 import { deviationOf } from '../utils/loss-report.ts';
+import { signedText } from '../utils/format.ts';
 import { ShiftSheet, type SheetRow } from '../report/ShiftSheet.tsx';
 import { SharePlanCard } from '../components/SharePlanCard.tsx';
 import { shiftShareLines } from '../utils/shift-share.ts';
@@ -176,14 +177,14 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
             <h2 className="text-sm font-semibold">{t('Last recorded shift')}</h2>
             <p className="mt-0.5 text-xs text-slate-300">
               {t('{date} · {shift} · planned {planned} · made {made} · difference {difference}', {
-                date: lastRecorded.date,
+                date: formatLongDate(new Date(lastRecorded.date), locale, true),
                 shift: lastRecorded.shiftId
                   ? (project.shiftPlan ?? []).find((shift) => shift.id === lastRecorded.shiftId)?.name ?? '—'
                   : '—',
                 planned: lastRecorded.plannedUnits === null ? '—' : formatNumber(lastRecorded.plannedUnits, 0),
                 made: lastRecorded.madeUnits === null || lastRecorded.madeUnits === undefined
                   ? '—' : formatNumber(lastRecorded.madeUnits, 0),
-                difference: deviationOf(lastRecorded) === null ? '—' : formatNumber(deviationOf(lastRecorded) as number, 0),
+                difference: signedText(deviationOf(lastRecorded), formatNumber),
               })}
             </p>
           </section>

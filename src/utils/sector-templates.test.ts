@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SECTOR_SPECS, bottleneckOf, buildSectorProject, demandOf, findSector, projectForSector, sectorTemplates } from './sector-templates.ts';
 import { validateProject } from './project-validation.ts';
 import { calculateLineMetrics } from './engineering-math.ts';
-import { emptyProject } from './project-defaults.ts';
+import { DEFAULT_SELLING_PRICE, emptyProject } from './project-defaults.ts';
 
 const NOW = '2026-12-09T09:00:00.000Z';
 
@@ -107,7 +107,10 @@ test('the general blank template is one station and one task, and it evaluates',
   assert.deepEqual(validateProject(blank).issues, []);
   const metrics = calculateLineMetrics(blank.stations, blank.tasks, blank.operatingParams);
   assert.equal(metrics.assessment.status, 'valid');
-  assert.equal(blank.costing?.pricePerUnit ?? null, null, 'a blank line must not claim a selling price');
+  // Doctrine moved at the user's request: a blank line now carries the seeded selling price, and it
+  // must be marked as an assumption so no screen presents it as a price the plant gave.
+  assert.equal(blank.costing?.pricePerUnit, DEFAULT_SELLING_PRICE);
+  assert.equal(blank.costing?.priceIsDefault, true, 'the seeded price is an assumption, not a claimed price');
 });
 
 test('the picker lists fifteen sectors and resolves them by id', () => {
