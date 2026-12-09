@@ -5,8 +5,11 @@ import { egyptianSampleProject } from './sample-line.ts';
 import { DEFAULT_COSTING } from '../../shared/money-math.mjs';
 import { DEFAULT_SKILL_LEVELS } from '../../shared/labour-model.mjs';
 
+/** The default levels, named the way the people on the line say them. The ids stay stable. */
+const LEVEL_NAMES_AR: Record<string, string> = { beginner: 'مبتدئ', intermediate: 'متوسط', expert: 'خبير' };
+
 export const defaultSkillLevels = (): SkillLevel[] =>
-  DEFAULT_SKILL_LEVELS.map((level) => ({ ...level, name: level.name }));
+  DEFAULT_SKILL_LEVELS.map((level) => ({ ...level, name: LEVEL_NAMES_AR[level.id] ?? level.name }));
 
 export const defaultCosting = (project: FlowProject): CostingSettings => ({
   ...DEFAULT_COSTING,

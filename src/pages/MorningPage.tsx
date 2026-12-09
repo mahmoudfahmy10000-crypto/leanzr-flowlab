@@ -7,6 +7,8 @@ import { Banner, buttonClass, ghostButtonClass, LanguageToggle, Spinner } from '
 import { absencePlan, evaluateProject } from '../utils/evaluate.ts';
 import { absenceSentence } from '../components/AbsencePanel.tsx';
 import { ShiftSheet, type SheetRow } from '../report/ShiftSheet.tsx';
+import { SharePlanCard } from '../components/SharePlanCard.tsx';
+import { shiftShareLines } from '../utils/shift-share.ts';
 import { navigate } from '../router.ts';
 import { rememberProject } from '../utils/last-project.ts';
 
@@ -17,6 +19,7 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
   const [absentDraft, setAbsentDraft] = useState<string[] | null>(null);
   const [absenceNote, setAbsenceNote] = useState<string | null>(null);
   const [showSheet, setShowSheet] = useState(false);
+  const [showShare, setShowShare] = useState(false);
 
   const project: FlowProject | null = state.project;
   const absent: string[] = absentDraft ?? project?.absentWorkerIds ?? [];
@@ -48,6 +51,20 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
   const unknownStations = plan.after.unknownStations;
   const uncovered = plan.changes.flatMap((change) => change.uncovered.map((entry) => ({ ...entry, stationCode: change.stationCode })));
 
+  const shareLines = shiftShareLines({
+    absentNames: workers.filter((worker) => absent.includes(worker.id)).map((worker) => worker.name),
+    moves: plan.changes.flatMap((change) => change.filled.map((person) => {
+      const from = plan.before.stations.find((station) => station.workers.some((worker) => worker.id === person.workerId));
+      return { workerName: person.name, fromCode: from?.code ?? '—', toCode: change.stationCode };
+    })),
+    beforePerHour: plan.before.capacityPerHour,
+    afterPerHour: plan.after.capacityPerHour,
+    lostUnits,
+    overtimeMinutes: recoveryMinutes,
+    bottleneckCode: plan.after.bottleneckCode,
+  });
+  const headline = `${project.name} — ${new Date().toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' })}`;
+
   const rows: SheetRow[] = plan.after.stations.map((station) => ({
     code: station.code,
     name: station.name,
@@ -76,6 +93,8 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
           </div>
           <div className="flex items-center gap-2">
             <LanguageToggle />
+            <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/board`)}>{t('Line board')}</button>
+            <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/skills`)}>{t('Skill matrix')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate('/projects')}>{t('All lines')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/studio`)}>{t('Open project')}</button>
             <button type="button" className={ghostButtonClass} onClick={onSignOut}>{t('Sign out')}</button>
@@ -148,6 +167,16 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
               <div className="text-2xl font-bold tabular-nums">{card.value}</div>
             </div>
           ))}
+        </section>
+
+        <section className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold">{t('Send the plan to the group')}</h2>
+            <button type="button" className={ghostButtonClass} onClick={() => setShowShare((open) => !open)}>
+              {showShare ? t('Close') : t('Share the plan')}
+            </button>
+          </div>
+          {showShare && <SharePlanCard headline={headline} lines={shareLines} fileBase={project.partNumber || project.name} />}
         </section>
 
         {(uncovered.length > 0 || plan.decisions.length > 0 || unknownStations.length > 0) && (

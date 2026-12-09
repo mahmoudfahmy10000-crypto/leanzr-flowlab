@@ -14,6 +14,8 @@ import { ProjectsPage } from './pages/ProjectsPage.tsx';
 import { ChangePasswordPage } from './pages/ChangePasswordPage.tsx';
 import { StudioPage } from './pages/StudioPage.tsx';
 import { MorningPage } from './pages/MorningPage.tsx';
+import { SkillsPage } from './pages/SkillsPage.tsx';
+import { BoardPage } from './pages/BoardPage.tsx';
 import { StudyPage } from './pages/StudyPage.tsx';
 import { ReportPage } from './pages/ReportPage.tsx';
 import { Spinner } from './components/Shell.tsx';
@@ -99,6 +101,12 @@ function AppInner() {
     }
     if (section === 'report') {
       return <ReportPage projectId={id} onBack={() => navigate(`/p/${id}`)} />;
+    }
+    if (section === 'skills') {
+      return <SkillsPage projectId={id} onSignOut={signOut} />;
+    }
+    if (section === 'board') {
+      return <BoardPage projectId={id} onSignOut={signOut} />;
     }
     if (section === 'studio') {
       return (

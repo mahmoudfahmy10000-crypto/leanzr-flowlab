@@ -192,4 +192,6 @@ export interface FlowProject {
   absentWorkerIds?: string[];
   stationWorkers?: Record<string, string[]>;
   costing?: CostingSettings;
+  /** Pieces the supervisor recorded off the line, per shift date, by hour index. */
+  hourlyActuals?: Record<string, number[]>;
 }
