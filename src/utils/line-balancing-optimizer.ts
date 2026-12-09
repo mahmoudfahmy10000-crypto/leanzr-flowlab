@@ -4,6 +4,8 @@ import { calculateLineMetrics } from './engineering-math.ts';
 import { topologicalTaskOrder, validateLineModel } from './project-validation.ts';
 import { buildUnits, stationRefusal, taskIsPinned, type ConstraintBlock, type Unit } from './optimizer-constraints.ts';
 import { mixBalance, mixShares, taskMixTime, type MixBalance } from './mix-balancing.ts';
+import { stationOperatorsFor } from '../../shared/multi-model.mjs';
+import { absenceReport, type AbsenceReport } from './absence-robustness.ts';
 import { tr } from '../i18n/index.tsx';
 
 /**
@@ -274,7 +276,14 @@ export function runSmoothnessLeveling(stations: Workstation[], tasks: Task[], ma
   // Leveling evens the average unit's load, so the mix decides which moves are improvements.
   const { shares } = mixShares(mixContext?.models);
   const timeOf = (task: Task) => (shares.length ? taskMixTime(task, shares) : task.duration);
-  const loads = stations.map((station) => clonedTasks.filter((task) => task.assignedStationId === station.id).reduce((sum, task) => sum + timeOf(task), 0));
+  // Leveling evens each station's cycle, the number the board shows: manual work shared between
+  // the people standing there, plus the machine's own time. Summing raw task time instead would
+  // trade a two-person station against a one-person station as if an hour cost the same on both,
+  // and could report a proposal whose bottleneck is worse than the one it started from.
+  const stationOperators = stations.map((station) => stationOperatorsFor(station, mixContext?.stationPeople ?? {}) as number);
+  const manual = stations.map((station) => clonedTasks.filter((task) => task.assignedStationId === station.id && task.kind !== 'machine').reduce((sum, task) => sum + timeOf(task), 0));
+  const machine = stations.map((station) => clonedTasks.filter((task) => task.assignedStationId === station.id && task.kind === 'machine').reduce((sum, task) => sum + timeOf(task), 0));
+  const cycleAt = (index: number) => manual[index] / stationOperators[index] + machine[index];
   let passes = 0;
   const blocked: ConstraintBlock[] = [];
   for (; passes < 50; passes++) {
@@ -284,7 +293,12 @@ export function runSmoothnessLeveling(stations: Workstation[], tasks: Task[], ma
       if (taskIsPinned(task, stations)) continue;
       const from = assignment.get(task.id)!;
       for (const to of [from - 1, from + 1]) {
-        if (to < 0 || to >= stations.length || loads[to] + timeOf(task) > maxAllowedCycleTime) continue;
+        if (to < 0 || to >= stations.length) continue;
+        const isMachine = task.kind === 'machine';
+        const cycleAfterMove = isMachine
+          ? machine[to] + timeOf(task) + manual[to] / stationOperators[to]
+          : (manual[to] + timeOf(task)) / stationOperators[to] + machine[to];
+        if (cycleAfterMove > maxAllowedCycleTime) continue;
         if (task.predecessors.some((id) => assignment.get(id)! > to) || successors.get(task.id)!.some((id) => assignment.get(id)! < to)) continue;
         const placedNow = new Map(clonedTasks.map((entry) => [entry.id, stations[assignment.get(entry.id)!].id]));
         const refusal = stationRefusal(
@@ -300,11 +314,14 @@ export function runSmoothnessLeveling(stations: Workstation[], tasks: Task[], ma
           if (!blocked.some((entry) => entry.message === message)) blocked.push({ taskId: task.id, code: 'zone', message });
           continue;
         }
-        const before = Math.abs(loads[from] - loads[to]);
-        const after = Math.abs((loads[from] - timeOf(task)) - (loads[to] + timeOf(task)));
+        const cycleAfterLeave = isMachine
+          ? machine[from] - timeOf(task) + manual[from] / stationOperators[from]
+          : (manual[from] - timeOf(task)) / stationOperators[from] + machine[from];
+        const before = Math.abs(cycleAt(from) - cycleAt(to));
+        const after = Math.abs(cycleAfterLeave - cycleAfterMove);
         if (after >= before - 1e-9) continue;
-        loads[from] -= timeOf(task);
-        loads[to] += timeOf(task);
+        if (isMachine) { machine[from] -= timeOf(task); machine[to] += timeOf(task); }
+        else { manual[from] -= timeOf(task); manual[to] += timeOf(task); }
         assignment.set(task.id, to);
         task.assignedStationId = stations[to].id;
         improved = true;
@@ -316,6 +333,154 @@ export function runSmoothnessLeveling(stations: Workstation[], tasks: Task[], ma
   const constraintReasons = blocked.map((entry) => constraintReason(entry));
   return finishResult('leveling', clonedStations, clonedTasks, maxAllowedCycleTime, constraintReasons,
     `Leveling stopped after ${passes + 1} passes; this heuristic does not prove an optimum.${constraintReasons.length ? ` ${constraintReasons.length} constraint(s) stopped a move.` : ''}`, mixContext);
+}
+
+/** A line packed at this fraction of the target keeps slack on every station for an absence. */
+export const ROBUST_SLACK_FACTOR = 0.8;
+
+export type RobustLabel = 'rpw' | 'lpt' | 'rpw_leveling' | 'lpt_leveling' | 'rpw_slack';
+
+export interface RobustCandidate {
+  label: RobustLabel;
+  result: OptimizationResult;
+  /** How this distribution holds up with one and two people out. */
+  report: AbsenceReport;
+  /** A distribution the line can actually run: a valid model with every task placed. */
+  eligible: boolean;
+  meetsTarget: boolean;
+}
+
+export interface AbsenceRobustResult {
+  /** The least fragile eligible distribution: the pick, which is not always the fewest stations. */
+  chosen: OptimizationResult;
+  chosenLabel: RobustLabel;
+  candidates: RobustCandidate[];
+  absences: number[];
+  /**
+   * What the pick gives up now against the distribution that uses the fewest stations:
+   * extra stations, efficiency and bottleneck. Null when there is nothing to trade.
+   */
+  tradeoff: { extraStations: number; efficiencyDeltaPercent: number; peakDeltaSeconds: number } | null;
+  /** The tightest packing on the table, so the screen can name what the pick gives up against it. */
+  fewest: { label: RobustLabel; stations: number; operators: number; efficiencyPercent: number; score: number } | null;
+  flags: string[];
+}
+
+const robustOrder: RobustLabel[] = ['rpw', 'lpt', 'rpw_leveling', 'lpt_leveling', 'rpw_slack'];
+
+/** Tasks to stations, so two heuristics that land on the same distribution are offered once. */
+function distributionSignature(result: OptimizationResult): string {
+  return [...result.tasks]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((task) => `${task.id}>${task.assignedStationId ?? '-'}`)
+    .join(',');
+}
+
+/**
+ * Score the distributions the engine can produce and pick the one that loses the least output
+ * when people are out, rather than the one that needs the fewest stations.
+ *
+ * The candidates are the existing heuristics at the same target plus one packing at a fraction
+ * of it, which buys slack at the cost of stations. Every number comes from the engine; this
+ * function only compares them.
+ */
+export function runAbsenceRobustBalancing(
+  tasks: Task[], target: number, existingStations: Workstation[] = [],
+  mixContext?: MixContext, absences: number[] = [1, 2],
+): AbsenceRobustResult {
+  const rpw = runRPWOptimization(tasks, target, existingStations, mixContext);
+  const lpt = runLPTOptimization(tasks, target, existingStations, mixContext);
+  const rpwLeveled = runSmoothnessLeveling(rpw.stations, rpw.tasks, target, mixContext);
+  const lptLeveled = runSmoothnessLeveling(lpt.stations, lpt.tasks, target, mixContext);
+  const slackTarget = Number.isFinite(target) && target > 0 ? target * ROBUST_SLACK_FACTOR : target;
+  const slack = runRPWOptimization(tasks, slackTarget, existingStations, mixContext);
+
+  const produced: { label: RobustLabel; result: OptimizationResult }[] = [
+    { label: 'rpw', result: rpw },
+    { label: 'lpt', result: lpt },
+    { label: 'rpw_leveling', result: rpwLeveled },
+    { label: 'lpt_leveling', result: lptLeveled },
+    { label: 'rpw_slack', result: slack },
+  ];
+
+  const seen = new Set<string>();
+  const candidates: RobustCandidate[] = [];
+  for (const entry of produced) {
+    const signature = distributionSignature(entry.result);
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    candidates.push({
+      label: entry.label,
+      result: entry.result,
+      report: absenceReport({
+        stations: entry.result.stations,
+        tasks: entry.result.tasks,
+        models: mixContext?.models,
+        stationPeople: mixContext?.stationPeople,
+        target,
+        absences,
+      }),
+      eligible: entry.result.assessment.status === 'valid' && entry.result.unassignedTasksCount === 0,
+      meetsTarget: entry.result.maxCycleTime <= target + 1e-6,
+    });
+  }
+
+  const flags: string[] = [];
+  const meets = candidates.filter((candidate) => candidate.eligible && candidate.meetsTarget);
+  const pool = meets.length ? meets : candidates.filter((candidate) => candidate.eligible);
+  if (!meets.length) flags.push('no_candidate_meets_target');
+  if (!pool.length) flags.push('no_eligible_candidate');
+
+  const deepest = (candidate: RobustCandidate) => candidate.report.levels[candidate.report.levels.length - 1] ?? null;
+  const shallow = (candidate: RobustCandidate) => candidate.report.levels[0] ?? null;
+  // Least fragile first: the most output still made on an ordinary short-staffed day, then the
+  // fewer ways to stop the line, then the better single worst case. Only then the usual balance
+  // order. Output is absolute, so a slower line cannot win by keeping a larger share of less.
+  const ranked = [...pool].sort((a, b) =>
+    b.report.score - a.report.score
+    || (shallow(b)?.meanOutputPerHour ?? 0) - (shallow(a)?.meanOutputPerHour ?? 0)
+    || (deepest(a)?.stoppedScenarioCount ?? 0) - (deepest(b)?.stoppedScenarioCount ?? 0)
+    || (deepest(b)?.worst?.outputPerHour ?? 0) - (deepest(a)?.worst?.outputPerHour ?? 0)
+    || a.result.stationsCount - b.result.stationsCount
+    || a.result.maxCycleTime - b.result.maxCycleTime
+    || b.result.efficiencyPercent - a.result.efficiencyPercent
+    || robustOrder.indexOf(a.label) - robustOrder.indexOf(b.label));
+
+  // A refused or unusable set of distributions never claims to be robust: the plain packing stands.
+  const chosen = ranked[0] ?? candidates[0] ?? { label: 'rpw' as RobustLabel, result: rpw };
+  if (!ranked.length) flags.push('fell_back_to_packing');
+
+  const fewest = [...(pool.length ? pool : candidates)]
+    .sort((a, b) => a.result.stationsCount - b.result.stationsCount
+      || a.result.maxCycleTime - b.result.maxCycleTime
+      || robustOrder.indexOf(a.label) - robustOrder.indexOf(b.label))[0] ?? null;
+  const tradeoff = fewest && fewest.label !== chosen.label
+    ? {
+      extraStations: chosen.result.stationsCount - fewest.result.stationsCount,
+      efficiencyDeltaPercent: chosen.result.efficiencyPercent - fewest.result.efficiencyPercent,
+      peakDeltaSeconds: chosen.result.maxCycleTime - fewest.result.maxCycleTime,
+    }
+    : null;
+  if (tradeoff && tradeoff.extraStations > 0) flags.push('gives_up_stations');
+  if (tradeoff && tradeoff.efficiencyDeltaPercent < -1e-6) flags.push('gives_up_efficiency');
+
+  return {
+    chosen: chosen.result,
+    chosenLabel: chosen.label,
+    candidates,
+    absences,
+    tradeoff,
+    fewest: fewest
+      ? {
+        label: fewest.label,
+        stations: fewest.result.stationsCount,
+        operators: fewest.report.operators,
+        efficiencyPercent: fewest.result.efficiencyPercent,
+        score: fewest.report.score,
+      }
+      : null,
+    flags: [...new Set(flags)],
+  };
 }
 
 export interface ProposalComparison {

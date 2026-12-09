@@ -14,13 +14,17 @@ import {
   runRPWOptimization,
   runLPTOptimization,
   runSmoothnessLeveling,
+  runAbsenceRobustBalancing,
   compareProposals,
+  ROBUST_SLACK_FACTOR,
+  type AbsenceRobustResult,
+  type RobustCandidate,
   OptimizationResult,
 } from '../utils/line-balancing-optimizer.ts';
 import { calculateLineMetrics } from '../utils/engineering-math.ts';
 import { Modal } from './Modal.tsx';
 import { Banner, ghostButtonClass } from './Shell.tsx';
-import { CheckCircle2, TrendingUp } from 'lucide-react';
+import { CheckCircle2, ShieldCheck, TrendingUp } from 'lucide-react';
 import { useI18n } from '../i18n/index.tsx';
 
 interface OptimizerModalProps {
@@ -55,10 +59,11 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
   models = [],
   stationPeople = {},
 }) => {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, locale } = useI18n();
   const mixContext = React.useMemo(() => ({ models, stationPeople }), [models, stationPeople]);
   const [submissionFailed, setSubmissionFailed] = useState(false);
-  const [algorithm, setAlgorithm] = useState<'rpw' | 'lpt' | 'leveling'>(initialAlgorithm);
+  const [algorithm, setAlgorithm] = useState<'rpw' | 'lpt' | 'leveling' | 'robust'>(initialAlgorithm);
+  const [robustPick, setRobustPick] = useState<RobustCandidate['label'] | null>(null);
   const [targetMode, setTargetMode] = useState<'takt' | 'target' | 'custom'>('takt');
   const [customCT, setCustomCT] = useState(
     String(Math.round(currentMetrics.taktTimeSeconds > 0 ? currentMetrics.taktTimeSeconds : 100))
@@ -72,8 +77,29 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
 
   // Run selected optimization deterministically
   const targetTime = getTargetTime();
+  // The absence-robust mode runs every candidate distribution and keeps the one that loses the
+  // least output when people are out. The other three modes stay a single heuristic, unchanged.
+  const robustResult: AbsenceRobustResult | null = React.useMemo(() => {
+    if (!isOpen || algorithm !== 'robust') return null;
+    return runAbsenceRobustBalancing(tasks, targetTime, stations, mixContext);
+  }, [isOpen, algorithm, targetTime, tasks, stations, mixContext]);
+  const selectedRobust: RobustCandidate | null = React.useMemo(() => {
+    if (!robustResult) return null;
+    return robustResult.candidates.find((candidate) => candidate.label === robustPick)
+      ?? robustResult.candidates.find((candidate) => candidate.label === robustResult.chosenLabel)
+      ?? robustResult.candidates[0]
+      ?? null;
+  }, [robustResult, robustPick]);
+  const robustLabelText = (label: RobustCandidate['label']): string => {
+    if (label === 'rpw') return t('Ranked Positional Weight');
+    if (label === 'lpt') return t('Longest Processing Time');
+    if (label === 'rpw_leveling') return t('RPW then leveling');
+    if (label === 'lpt_leveling') return t('LPT then leveling');
+    return t('RPW packed at {percent}% of the target', { percent: formatNumber(ROBUST_SLACK_FACTOR * 100, 0) });
+  };
   const optimizationResult: OptimizationResult | null = React.useMemo(() => {
     if (!isOpen) return null;
+    if (algorithm === 'robust') return selectedRobust?.result ?? null;
     if (algorithm === 'rpw') {
       return runRPWOptimization(tasks, targetTime, stations, mixContext);
     }
@@ -81,7 +107,7 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
       return runLPTOptimization(tasks, targetTime, stations, mixContext);
     }
     return runSmoothnessLeveling(stations, tasks, targetTime, mixContext);
-  }, [isOpen, algorithm, targetTime, tasks, stations, mixContext]);
+  }, [isOpen, algorithm, targetTime, tasks, stations, mixContext, selectedRobust]);
 
   // Compute full metrics for the optimized result
   const optimizedMetrics = React.useMemo(() => {
@@ -96,7 +122,9 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
   // The classic packing runs beside whichever heuristic is chosen, so a proposal that is worse
   // than it can be named as worse instead of being offered as the improvement.
   const rpwBaseline = React.useMemo(() => {
-    if (!isOpen || algorithm === 'rpw') return null;
+    // The robust pick is allowed to be a worse balance today on purpose; its panel states that
+    // trade-off in numbers, so the "a better balance exists" banner would only repeat it.
+    if (!isOpen || algorithm === 'rpw' || algorithm === 'robust') return null;
     return runRPWOptimization(tasks, targetTime, stations, mixContext);
   }, [isOpen, algorithm, targetTime, tasks, stations, mixContext]);
 
@@ -114,6 +142,13 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
   const ctDelta = optimizedMetrics.bottleneckCycleTime - currentMetrics.bottleneckCycleTime;
   const comparison = rpwBaseline ? compareProposals(optimizationResult, rpwBaseline, targetTime) : null;
   const baselineIsBetter = comparison?.better === 'baseline' && rpwBaseline !== null;
+  const selectedLevels = selectedRobust?.report.levels ?? [];
+  const deepestLevel = selectedLevels[selectedLevels.length - 1] ?? null;
+  const deepestWorst = deepestLevel?.worst ?? null;
+  const robustNotes = selectedRobust && robustResult
+    ? [...new Set([...robustResult.flags, ...selectedRobust.report.flags])]
+    : [];
+  const listSeparator = locale === 'ar' ? '، ' : ', ';
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={t('Deterministic Line Balancing Optimizer')} className="max-w-3xl">
@@ -158,7 +193,7 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
             <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2 block">
               1. {t('Select Balancing Algorithm')}
             </label>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setAlgorithm('rpw')}
@@ -205,6 +240,22 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
                   {algorithm === 'leveling' && <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400" />}
                 </div>
                 <p className="text-[11px] text-slate-400">{t('Keeps existing stations and levels variances to minimize Smoothness Index.')}</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAlgorithm('robust')}
+                className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  algorithm === 'robust'
+                    ? 'border-cyan-400 bg-cyan-950/30 text-white'
+                    : 'border-slate-800 bg-slate-800/40 text-slate-300 hover:border-slate-700'
+                }`}
+              >
+                <div className="font-semibold text-xs mb-1 flex items-center justify-between">
+                  <span>{t('Absence-robust')}</span>
+                  {algorithm === 'robust' && <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400" />}
+                </div>
+                <p className="text-[11px] text-slate-400">{t('Compares every distribution and keeps the one that loses the least output when one or two people are out, even when it needs more stations.')}</p>
               </button>
             </div>
           </div>
@@ -370,6 +421,115 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
               </div>
             )}
           </div>
+
+          {robustResult && selectedRobust && (
+            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+              <h4 className="text-xs font-semibold text-slate-300 mb-1 flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />{t('Balancing that survives a person being out')}
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                {t('Each row is the same line under a different distribution, scored with the engine\'s own station times. Output is the average unit at the bottleneck; a station left with nobody stops the line. Select a row to make it the proposal.')}
+              </p>
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full text-[11px] [&_td]:px-2 [&_th]:px-2">
+                  <thead>
+                    <tr className="text-slate-400 [&_th]:whitespace-nowrap">
+                      <th className="text-start font-medium">{t('Proposal')}</th>
+                      <th className="text-start font-medium">{t('Stations')}</th>
+                      <th className="text-start font-medium">{t('People')}</th>
+                      <th className="text-start font-medium">{t('Efficiency')}</th>
+                      <th className="text-start font-medium">{t('Output now')}</th>
+                      <th className="text-start font-medium">{t('1 out')}</th>
+                      <th className="text-start font-medium">{t('2 out')}</th>
+                      <th className="text-start font-medium">{t('Stops')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {robustResult.candidates.map((candidate) => {
+                      const deepest = candidate.report.levels[candidate.report.levels.length - 1] ?? null;
+                      const one = candidate.report.levels[0] ?? null;
+                      const active = candidate.label === selectedRobust.label;
+                      return (
+                        <tr
+                          key={candidate.label}
+                          onClick={() => setRobustPick(candidate.label)}
+                          className={`cursor-pointer whitespace-nowrap border-t border-slate-800/60 ${active ? 'text-white' : 'text-slate-300 hover:text-slate-100'}`}
+                        >
+                          <td className={`py-1 ${active ? 'font-semibold' : ''}`}>
+                            {robustLabelText(candidate.label)}
+                            {candidate.label === robustResult.chosenLabel && (
+                              <span className="ms-1 text-[10px] text-emerald-400">{'· '}{t('least fragile')}</span>
+                            )}
+                            {!candidate.eligible && <span className="ms-1 text-[10px] text-rose-400">{'· '}{t('not usable')}</span>}
+                            {candidate.eligible && !candidate.meetsTarget && <span className="ms-1 text-[10px] text-amber-400">{'· '}{t('over target')}</span>}
+                          </td>
+                          <td className="py-1 font-mono">{formatNumber(candidate.result.stationsCount, 0)}</td>
+                          <td className="py-1 font-mono">{formatNumber(candidate.report.operators, 0)}</td>
+                          <td className="py-1 font-mono">{formatNumber(candidate.result.efficiencyPercent, 1)}%</td>
+                          <td className="py-1 font-mono">{formatNumber(candidate.report.fullCrewOutputPerHour, 1)}</td>
+                          <td className="py-1 font-mono">{formatNumber(one?.meanOutputPerHour ?? null, 1)}</td>
+                          <td className="py-1 font-mono">{formatNumber(deepest?.meanOutputPerHour ?? null, 1)}</td>
+                          <td className="py-1 font-mono">{formatNumber(deepest?.stoppedScenarioCount ?? null, 0)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-2 text-[11px] text-slate-400">
+                {t('Output is units an hour at the bottleneck. The 1 out and 2 out columns are the average over every way that many people can be missing; Stops counts the cases where a station is left with nobody.')}
+              </p>
+              {deepestLevel && deepestWorst && (
+                deepestWorst.stoppedStations.length > 0 ? (
+                  <p className="mt-1 text-[11px] text-amber-300">
+                    {t('Worst case with {count} out: {stations} left with nobody, so the line stops at zero output.', {
+                      count: formatNumber(deepestLevel.absences, 0),
+                      stations: deepestWorst.stoppedStations.join(listSeparator),
+                    })}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-slate-300">
+                    {t('Worst case with {count} out: {stations} short a person; bottleneck {peak}s, {output} units an hour, {percent}% of the full crew.', {
+                      count: formatNumber(deepestLevel.absences, 0),
+                      stations: deepestWorst.losses.map((loss) => loss.code).join(listSeparator),
+                      peak: formatNumber(deepestWorst.peakSeconds, 1),
+                      output: formatNumber(deepestWorst.outputPerHour, 1),
+                      percent: formatNumber(deepestWorst.outputPercentOfFullCrew, 1),
+                    })}
+                  </p>
+                )
+              )}
+              {robustResult.tradeoff && robustResult.fewest && robustResult.tradeoff.extraStations > 0 && (
+                <p className="mt-1 text-[11px] text-cyan-200">
+                  {t(robustResult.tradeoff.efficiencyDeltaPercent < 0
+                    ? 'The least fragile answer needs {extra} more station(s) and {efficiency}% less efficiency today than {baseline}; with two people out it still makes {robust} units an hour against {tight}.'
+                    : 'The least fragile answer needs {extra} more station(s) and {efficiency}% more efficiency today than {baseline}; with two people out it still makes {robust} units an hour against {tight}.', {
+                    extra: formatNumber(robustResult.tradeoff.extraStations, 0),
+                    efficiency: formatNumber(Math.abs(robustResult.tradeoff.efficiencyDeltaPercent), 1),
+                    baseline: robustLabelText(robustResult.fewest.label),
+                    robust: formatNumber(selectedRobust.report.score, 1),
+                    tight: formatNumber(robustResult.fewest.score, 1),
+                  })}
+                </p>
+              )}
+              {robustNotes.length > 0 && (
+                <ul className="mt-2 list-disc pl-4 text-[11px] text-amber-300">
+                  {robustNotes.map((flag) => (
+                    <li key={flag}>
+                      {flag === 'single_operator_stations' ? t('Every station stands one person, so any absence empties a station. Add a second person where it matters before expecting the line to absorb an absence.')
+                        : flag === 'scenarios_reduced' ? t('Too many ways to be short-staffed to score them all: the cases scored are one person missing from each station.')
+                        : flag === 'no_candidate_meets_target' ? t('No distribution here meets the target; the comparison is over the distributions the line can still run.')
+                        : flag === 'no_eligible_candidate' ? t('No distribution on this line is usable as it stands, so the plain packing is shown and nothing is claimed about robustness.')
+                        : flag === 'fell_back_to_packing' ? t('The absence comparison found nothing to choose between, so the plain packing stands.')
+                        : flag === 'fractional_people' ? t('A station is staffed in part-people from skill levels; a missing person is counted as one whole person.')
+                        : flag === 'no_full_crew_output' ? t('The full crew has no bottleneck to measure, so there is no output to compare an absence against.')
+                        : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Modal Footer */}
@@ -378,7 +538,7 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
             type="button"
             onClick={() => {
               if (!canApply) return;
-              const name = `${algorithm.toUpperCase()} ${t('Proposal')} (${optimizedMetrics.actualWorkstationsCount} ST)`;
+              const name = `${algorithm === 'robust' ? t('Absence-robust') : algorithm.toUpperCase()} ${t('Proposal')} (${optimizedMetrics.actualWorkstationsCount} ST)`;
               const saved = onSaveAsScenario(name, optimizationResult.stations, optimizationResult.tasks);
               setSubmissionFailed(saved === false);
               if (saved !== false) onClose();

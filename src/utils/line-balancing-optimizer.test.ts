@@ -223,3 +223,68 @@ test('optimizer disables apply and scenario save for infeasible or unsupported p
     assert.match(markup, /Resolve the listed issues/);
   }
 });
+
+// ---- absence-robust balancing
+
+import { runAbsenceRobustBalancing } from './line-balancing-optimizer.ts';
+
+const twoOperatorStations: Workstation[] = [
+  { id: 'station-1', code: 'ST-01', name: 'Station 1', operatorCount: 2 },
+  { id: 'station-2', code: 'ST-02', name: 'Station 2', operatorCount: 2 },
+  { id: 'station-3', code: 'ST-03', name: 'Station 3', operatorCount: 2 },
+];
+
+test('absence-robust balancing picks the least fragile distribution, not the fewest stations', () => {
+  const robust = runAbsenceRobustBalancing(sampleTasks, 80, twoOperatorStations, { models: [], stationPeople: {} });
+  const fewestStations = Math.min(...robust.candidates.filter((candidate) => candidate.eligible).map((candidate) => candidate.result.stationsCount));
+  assert.equal(robust.chosen.stationsCount, 3, 'the pick spreads the work over three stations');
+  assert.ok(robust.chosen.stationsCount > fewestStations, 'and that is more stations than the tightest packing');
+  // The pick is the best short-staffed day among the eligible candidates.
+  const best = Math.max(...robust.candidates.filter((candidate) => candidate.eligible).map((candidate) => candidate.report.score));
+  const chosen = robust.candidates.find((candidate) => candidate.label === robust.chosenLabel)!;
+  assert.equal(chosen.report.score, best);
+  assert.ok(chosen.report.score > 0);
+  // The trade-off is stated, not hidden: more stations and less efficiency now for output when someone is out.
+  assert.equal(robust.tradeoff?.extraStations, 1);
+  assert.ok((robust.tradeoff?.efficiencyDeltaPercent ?? 0) < 0);
+  assert.ok(robust.flags.includes('gives_up_stations'));
+  assert.ok(robust.flags.includes('gives_up_efficiency'));
+  // Every number the pick rests on is the engine's: the chosen proposal still re-checks valid.
+  assert.equal(robust.chosen.assessment.status, 'valid');
+  assert.equal(robust.chosen.unassignedTasksCount, 0);
+});
+
+test('absence-robust balancing reports every candidate with one and two people out', () => {
+  const robust = runAbsenceRobustBalancing(sampleTasks, 80, twoOperatorStations, { models: [], stationPeople: {} });
+  assert.deepEqual(robust.absences, [1, 2]);
+  assert.ok(robust.candidates.length >= 2);
+  for (const candidate of robust.candidates) {
+    assert.equal(candidate.report.levels.length, 2);
+    assert.equal(candidate.report.levels[0].absences, 1);
+    assert.equal(candidate.report.levels[1].absences, 2);
+    assert.ok(candidate.report.levels[0].scenarioCount > 0);
+    assert.ok(candidate.report.levels[1].scenarioCount >= candidate.report.levels[0].scenarioCount);
+    assert.ok(candidate.report.fullCrewOutputPerHour !== null);
+    assert.equal(candidate.meetsTarget, candidate.result.maxCycleTime <= 80 + 1e-6);
+  }
+});
+
+test('absence-robust balancing is deterministic', () => {
+  const first = runAbsenceRobustBalancing(sampleTasks, 80, twoOperatorStations, { models: [], stationPeople: {} });
+  const second = runAbsenceRobustBalancing(sampleTasks, 80, twoOperatorStations, { models: [], stationPeople: {} });
+  assert.equal(first.chosenLabel, second.chosenLabel);
+  assert.deepEqual(first.candidates.map((candidate) => candidate.label), second.candidates.map((candidate) => candidate.label));
+  assert.deepEqual(first.candidates.map((candidate) => candidate.report.score), second.candidates.map((candidate) => candidate.report.score));
+});
+
+test('a malformed line never claims to be robust', () => {
+  const cyclic: Task[] = [
+    { id: '1', code: 'T1', name: 'T1', duration: 40, category: 'VA', predecessors: ['2'], assignedStationId: null, ergonomics: 'low' },
+    { id: '2', code: 'T2', name: 'T2', duration: 30, category: 'VA', predecessors: ['1'], assignedStationId: null, ergonomics: 'low' },
+  ];
+  const robust = runAbsenceRobustBalancing(cyclic, 80, twoOperatorStations, { models: [], stationPeople: {} });
+  assert.ok(robust.flags.includes('no_eligible_candidate'));
+  assert.ok(robust.flags.includes('fell_back_to_packing'));
+  assert.notEqual(robust.chosen.assessment.status, 'valid');
+  assert.equal(robust.candidates.some((candidate) => candidate.eligible), false);
+});
