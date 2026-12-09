@@ -214,10 +214,10 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
 
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
-            { label: t('Planned output per shift'), value: planUnitsPerShift === null ? '—' : Math.floor(planUnitsPerShift) },
-            { label: t('Output now per shift'), value: nowUnitsPerShift === null ? '—' : Math.floor(nowUnitsPerShift) },
-            { label: t('Units lost'), value: lostUnits === null ? '—' : Math.floor(lostUnits) },
-            { label: t('Minutes to recover the plan'), value: recoveryMinutes === null ? '—' : Math.ceil(recoveryMinutes) },
+            { label: t('Planned output per shift'), value: planUnitsPerShift === null ? '—' : formatNumber(Math.floor(planUnitsPerShift), 0) },
+            { label: t('Output now per shift'), value: nowUnitsPerShift === null ? '—' : formatNumber(Math.floor(nowUnitsPerShift), 0) },
+            { label: t('Units lost'), value: lostUnits === null ? '—' : formatNumber(Math.floor(lostUnits), 0) },
+            { label: t('Minutes to recover the plan'), value: recoveryMinutes === null ? '—' : formatNumber(Math.ceil(recoveryMinutes), 0) },
           ].map((card) => (
             <div key={card.label} className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
               <div className="text-xs text-slate-400">{card.label}</div>
