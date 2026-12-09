@@ -35,10 +35,14 @@ export const KPIRow: React.FC<KPIRowProps> = ({ metrics, params, onOpenParams })
         <div className="font-semibold">{t('Engineering model:')}<span className="capitalize">{t(metrics.assessment.status)}</span></div>
         {metrics.assessment.reasons.length > 0 && (
           <ul className="mt-1 list-disc pl-4 space-y-1">
-            {metrics.assessment.reasons.map((reason, index) => <li key={`${reason.code}-${index}`}>{reason.message}</li>)}
+            {metrics.assessment.reasons.slice(0, 5).map((reason, index) => <li key={`${reason.code}-${index}`}>{reason.message}</li>)}
+            {metrics.assessment.reasons.length > 5 && (
+              <li className="list-none text-slate-400">{t('and {count} more like it', { count: metrics.assessment.reasons.length - 5 })}</li>
+            )}
           </ul>
         )}
         <div className="mt-1 text-slate-400">{t('Ideal sequential estimates; capacity is shown nominal and effective, effective being nominal multiplied by the OEE input of {oee}%.', { oee: metrics.oeePercent })} {isValid ? t('Valid under the stated model assumptions; no engineering approval is recorded.') : t('Capacity and balance figures are diagnostic estimates; takt attainment is unavailable.')}</div>
+        <div className="mt-1 text-slate-400">{t('Takt is built from scheduled time before OEE, and capacity is shown both before and after it, so the two figures differ by the OEE input and not by an error.')}</div>
       </div>
       <div className="max-w-[1600px] mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {/* Metric 1: Takt Time */}
@@ -161,7 +165,7 @@ export const KPIRow: React.FC<KPIRowProps> = ({ metrics, params, onOpenParams })
             <span className="text-xs text-slate-500 font-mono">({metrics.actualOperatorsCount} {t('ops')})</span>
           </div>
           <div className="text-[11px] text-slate-400 mt-1 flex items-center justify-between">
-            <span>{t('Labor lower bound:')}<span className="font-mono text-slate-300">{metrics.theoreticalMinOperators} {t('ops')}</span></span>
+            <span>{t('Labor lower bound (work content ÷ takt, not a staffing plan):')}<span className="font-mono text-slate-300">{metrics.theoreticalMinOperators} {t('ops')}</span></span>
           </div>
         </div>
 

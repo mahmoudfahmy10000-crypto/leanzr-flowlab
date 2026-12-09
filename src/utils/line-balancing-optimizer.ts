@@ -280,3 +280,41 @@ export function runSmoothnessLeveling(stations: Workstation[], tasks: Task[], ma
   return finishResult('leveling', clonedStations, clonedTasks, maxAllowedCycleTime, constraintReasons,
     `Leveling stopped after ${passes + 1} passes; this heuristic does not prove an optimum.${constraintReasons.length ? ` ${constraintReasons.length} constraint(s) stopped a move.` : ''}`);
 }
+
+export interface ProposalComparison {
+  /** Which proposal is the better balance for the same target. */
+  better: 'chosen' | 'baseline';
+  /** The dimensions where the chosen proposal is worse than the baseline. */
+  worseOn: ('status' | 'target' | 'stations' | 'cycle' | 'efficiency')[];
+}
+
+/**
+ * Which of two proposals is the better balance for one target, in the order a line engineer
+ * reads them: a usable proposal first, then one that meets the target, then the fewest stations
+ * for that target, then the shortest bottleneck, then the highest efficiency.
+ *
+ * Leveling keeps the stations it is given, so on a line that a fresh packing can collapse it
+ * lands on a worse balance. The dialog has to say that rather than present it as the proposal.
+ */
+export function compareProposals(chosen: OptimizationResult, baseline: OptimizationResult, target: number): ProposalComparison {
+  const meetsTarget = (result: OptimizationResult) => target > 0 && Number.isFinite(target) && result.maxCycleTime <= target + 1e-6;
+  const rank = (result: OptimizationResult) => [
+    result.assessment.status === 'valid' ? 1 : 0,
+    meetsTarget(result) ? 1 : 0,
+    -result.stationsCount,
+    -Number(result.maxCycleTime.toFixed(6)),
+    Number(result.efficiencyPercent.toFixed(6)),
+  ];
+  const worseOn: ProposalComparison['worseOn'] = [];
+  if (chosen.assessment.status !== 'valid' && baseline.assessment.status === 'valid') worseOn.push('status');
+  if (!meetsTarget(chosen) && meetsTarget(baseline)) worseOn.push('target');
+  if (chosen.stationsCount > baseline.stationsCount) worseOn.push('stations');
+  if (chosen.maxCycleTime > baseline.maxCycleTime + 1e-6) worseOn.push('cycle');
+  if (chosen.efficiencyPercent < baseline.efficiencyPercent - 1e-6) worseOn.push('efficiency');
+  const a = rank(chosen);
+  const b = rank(baseline);
+  for (let index = 0; index < a.length; index++) {
+    if (Math.abs(a[index] - b[index]) > 1e-9) return { better: a[index] > b[index] ? 'chosen' : 'baseline', worseOn };
+  }
+  return { better: 'chosen', worseOn: [] };
+}

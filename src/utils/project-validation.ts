@@ -23,6 +23,15 @@ function add(issues: ValidationIssue[], code: string, path: string, message: str
   issues.push({ code, path, message });
 }
 
+/**
+ * One grouped message lists the first few task codes and counts the rest, so a line with
+ * forty bad categories reads as one line on screen instead of forty identical ones.
+ */
+function codeList(entries: { code: string }[]): string {
+  const shown = entries.slice(0, 5).map((entry) => entry.code).join('، ');
+  return entries.length > 5 ? `${shown} ${tr('and {count} more like it', { count: entries.length - 5 })}` : shown;
+}
+
 function checkText(value: unknown, path: string, issues: ValidationIssue[], allowEmpty = false) {
   if (typeof value !== 'string' || (!allowEmpty && !value.trim())) {
     add(issues, 'shape.string', path, `${path} must be ${allowEmpty ? 'a string' : 'a nonempty string'}.`);
@@ -247,7 +256,7 @@ export function topologicalTaskOrder(tasks: Task[]): { order: Task[]; issues: Va
     checkText(task.id, `${path}.id`, issues);
     if (!isText(task.id)) return;
     if (graph.has(task.id)) {
-      add(issues, 'identity.duplicate_id', `${path}.id`, `Task ID ${task.id} is duplicated. Use unique task IDs.`);
+      add(issues, 'identity.duplicate_id', `${path}.id`, tr('Task ID {id} is duplicated. Use unique task IDs.', { id: task.id }));
       return;
     }
     checkStringList(task.predecessors, `${path}.predecessors`, issues);
@@ -260,10 +269,10 @@ export function topologicalTaskOrder(tasks: Task[]): { order: Task[]; issues: Va
       const path = `tasks[${node.index}].predecessors[${predecessorIndex}]`;
       if (seen.has(predecessorId)) {
         add(issues, 'graph.duplicate_predecessor', path,
-          `${node.task.code || id} repeats predecessor ${predecessorId}. List each predecessor once.`);
+          tr('{task} repeats predecessor {predecessor}. List each predecessor once.', { task: node.task.code || id, predecessor: predecessorId }));
       } else if (!graph.has(predecessorId)) {
         add(issues, 'graph.missing_predecessor', path,
-          `${node.task.code || id} references missing predecessor ${predecessorId}. Restore the task or correct the reference.`);
+          tr('{task} references missing predecessor {predecessor}. Restore the task or correct the reference.', { task: node.task.code || id, predecessor: predecessorId }));
       } else {
         graph.get(predecessorId)!.successors.push(id);
       }
@@ -382,6 +391,8 @@ export function validateLineModel(stations: unknown, tasks: unknown): Validation
   } else {
     const stationIds = new Set(Array.isArray(stations)
       ? stations.filter(isRecord).map(station => station.id).filter(isText) : []);
+    const badCategories: { code: string; path: string }[] = [];
+    const badErgonomics: { code: string; path: string }[] = [];
     tasks.forEach((task, index) => {
       const path = `tasks[${index}]`;
       if (!isRecord(task)) {
@@ -392,16 +403,16 @@ export function validateLineModel(stations: unknown, tasks: unknown): Validation
       checkPositive(task.duration, `${path}.duration`, issues);
       checkOptionalText(task, 'description', path, issues);
       if (!['VA', 'NVAR', 'NVA'].includes(task.category as string)) {
-        add(issues, 'task.category', `${path}.category`, tr('Task category must be VA, NVAR, or NVA.'));
+        badCategories.push({ code: String(task.code ?? task.id ?? path), path: `${path}.category` });
       }
       if (!['low', 'moderate', 'high'].includes(task.ergonomics as string)) {
-        add(issues, 'task.ergonomics', `${path}.ergonomics`, tr('Task ergonomics must be low, moderate, or high.'));
+        badErgonomics.push({ code: String(task.code ?? task.id ?? path), path: `${path}.ergonomics` });
       }
       if (task.assignedStationId !== null && !isText(task.assignedStationId)) {
         add(issues, 'shape.station_assignment', `${path}.assignedStationId`, 'Task assignment must be a station ID or null for backlog.');
       } else if (typeof task.assignedStationId === 'string' && !stationIds.has(task.assignedStationId)) {
         add(issues, 'reference.station', `${path}.assignedStationId`,
-          `${task.code} references missing station ${task.assignedStationId}. Restore the station or explicitly move the task to backlog.`);
+          tr('{task} references missing station {station}. Restore the station or explicitly move the task to backlog.', { task: String(task.code), station: String(task.assignedStationId) }));
       }
       for (const key of ['requiredSkills', 'toolsAndFixtures']) {
         if (task[key] !== undefined) checkStringList(task[key], `${path}.${key}`, issues);
@@ -409,6 +420,18 @@ export function validateLineModel(stations: unknown, tasks: unknown): Validation
     });
     checkUnique(tasks, 'id', 'tasks', issues);
     checkUnique(tasks, 'code', 'tasks', issues);
+    if (badCategories.length) {
+      add(issues, 'task.category', badCategories[0].path,
+        tr('{count} tasks have a category that is not VA, NVAR, or NVA: {tasks}. Fix the category on those tasks.', {
+          count: badCategories.length, tasks: codeList(badCategories),
+        }));
+    }
+    if (badErgonomics.length) {
+      add(issues, 'task.ergonomics', badErgonomics[0].path,
+        tr('{count} tasks have ergonomics that are not low, moderate, or high: {tasks}.', {
+          count: badErgonomics.length, tasks: codeList(badErgonomics),
+        }));
+    }
     issues.push(...validateTaskGraph(tasks as Task[]));
   }
   return uniqueIssues(issues);

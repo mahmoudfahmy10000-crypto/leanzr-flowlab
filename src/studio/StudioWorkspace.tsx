@@ -261,6 +261,7 @@ export function StudioWorkspace({
           <ChangeoverPanel
             project={project}
             taktSeconds={metrics.taktTimeSeconds}
+            lineCycleSeconds={metrics.bottleneckCycleTime}
             readOnly={readOnly}
             onChange={(next, note) => { void commit(next, note); }}
           />

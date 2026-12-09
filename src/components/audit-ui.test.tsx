@@ -7,6 +7,11 @@ import type { FlowProject, OperatingParameters, Workstation } from '../types/flo
 import { withDefaults } from '../utils/project-defaults.ts';
 import { I18nProvider } from '../i18n/index.tsx';
 import { ModelsPanel } from './ModelsPanel.tsx';
+import { KPIRow } from './KPIRow.tsx';
+import { OptimizerModal } from './OptimizerModal.tsx';
+import { ChangeoverPanel } from './ChangeoverPanel.tsx';
+import { calculateLineMetrics } from '../utils/engineering-math.ts';
+import type { LineCalculations, Task } from '../types/flowlab.ts';
 
 const params: OperatingParameters = {
   demandUnitsPerPeriod: 300, demandPeriodDays: 1, shiftsPerDay: 1, hoursPerShift: 8,
@@ -40,4 +45,58 @@ test('the mix screen names the average for what it is and sizes capacity from th
   assert.match(html, /Units per shift at the peak load/);
   // 28,800 s of shift at a 100 s peak load is 288 units.
   assert.match(html, />288</, `capacity from the peak load: ${html.slice(0, 400)}`);
+});
+
+test('the status box lists five reasons at most and explains the OEE gap', () => {
+  const real = calculateLineMetrics(stations, project().tasks, params);
+  const reasons = Array.from({ length: 7 }, (_, index) => ({
+    code: `r${index}`, status: 'invalid' as const, message: `reason ${index}`,
+  }));
+  const metrics = { ...real, assessment: { ...real.assessment, status: 'invalid', reasons } } as unknown as LineCalculations;
+  const html = wrap(React.createElement(KPIRow, { metrics, params, onOpenParams: () => {} }));
+  assert.equal((html.match(/reason \d/g) ?? []).length, 5, 'five reasons on screen, the rest counted');
+  assert.doesNotMatch(html, /reason 5/);
+  assert.match(html, /and 2 more like it/);
+  assert.match(html, /not a staffing plan/, 'the labor bound is not offered as a staffing plan');
+  assert.match(html, /differ by the OEE input/, 'the takt and capacity gap is explained on screen');
+});
+
+test('a leveling proposal that is worse than RPW says so and offers the RPW one', () => {
+  const chained: Task[] = [
+    { id: 't1', code: 'A', name: 'A', duration: 30, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'moderate' },
+    { id: 't2', code: 'B', name: 'B', duration: 30, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'moderate' },
+    { id: 't3', code: 'C', name: 'C', duration: 30, category: 'VA', predecessors: ['t1'], assignedStationId: 'st-2', ergonomics: 'moderate' },
+    { id: 't4', code: 'D', name: 'D', duration: 30, category: 'VA', predecessors: ['t2'], assignedStationId: 'st-3', ergonomics: 'moderate' },
+  ];
+  const lineStations: Workstation[] = [
+    { id: 'st-1', code: 'ST-01', name: 'ST-01', operatorCount: 1 },
+    { id: 'st-2', code: 'ST-02', name: 'ST-02', operatorCount: 1 },
+    { id: 'st-3', code: 'ST-03', name: 'ST-03', operatorCount: 1 },
+  ];
+  const demand: OperatingParameters = { ...params, demandUnitsPerPeriod: 240 };
+  const currentMetrics = calculateLineMetrics(lineStations, chained, demand);
+  assert.equal(currentMetrics.taktTimeSeconds, 120, 'the target the dialog opens on');
+  const html = wrap(React.createElement(OptimizerModal, {
+    isOpen: true,
+    onClose: () => {},
+    tasks: chained,
+    stations: lineStations,
+    params: demand,
+    currentMetrics,
+    onApplyOptimization: () => true,
+    onSaveAsScenario: () => true,
+    initialAlgorithm: 'leveling',
+  }));
+  assert.match(html, /A better balance exists on this line/);
+  assert.match(html, /Show the RPW proposal/);
+  assert.match(html, /Bottleneck 60.0s against 120.0s/);
+  assert.match(html, /stations 3 against 1/);
+});
+
+test('the changeover tab says which cycle the lost units are charged at', () => {
+  const html = wrap(React.createElement(ChangeoverPanel, {
+    project: project(), taktSeconds: 200, lineCycleSeconds: 400, readOnly: true, onChange: () => {},
+  }));
+  assert.match(html, /زمن دورة الخط الفعلي/);
+  assert.match(html, /400\.0/);
 });

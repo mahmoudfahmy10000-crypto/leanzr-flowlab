@@ -13,10 +13,12 @@ import {
   runRPWOptimization,
   runLPTOptimization,
   runSmoothnessLeveling,
+  compareProposals,
   OptimizationResult,
 } from '../utils/line-balancing-optimizer.ts';
 import { calculateLineMetrics } from '../utils/engineering-math.ts';
 import { Modal } from './Modal.tsx';
+import { Banner, ghostButtonClass } from './Shell.tsx';
 import { CheckCircle2, TrendingUp } from 'lucide-react';
 import { useI18n } from '../i18n/index.tsx';
 
@@ -30,6 +32,8 @@ interface OptimizerModalProps {
   onApplyOptimization: (stations: Workstation[], tasks: Task[]) => boolean | void;
   onSaveAsScenario: (name: string, stations: Workstation[], tasks: Task[]) => boolean | void;
   saveError?: string | null;
+  /** Which heuristic the dialog opens on. Leveling is only chosen by the user, or by a test. */
+  initialAlgorithm?: 'rpw' | 'lpt' | 'leveling';
 }
 
 export const OptimizerModal: React.FC<OptimizerModalProps> = ({
@@ -42,10 +46,11 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
   onApplyOptimization,
   onSaveAsScenario,
   saveError,
+  initialAlgorithm = 'rpw',
 }) => {
   const { t } = useI18n();
   const [submissionFailed, setSubmissionFailed] = useState(false);
-  const [algorithm, setAlgorithm] = useState<'rpw' | 'lpt' | 'leveling'>('rpw');
+  const [algorithm, setAlgorithm] = useState<'rpw' | 'lpt' | 'leveling'>(initialAlgorithm);
   const [targetMode, setTargetMode] = useState<'takt' | 'target' | 'custom'>('takt');
   const [customCT, setCustomCT] = useState(
     String(Math.round(currentMetrics.taktTimeSeconds > 0 ? currentMetrics.taktTimeSeconds : 100))
@@ -80,6 +85,13 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
     );
   }, [optimizationResult, params]);
 
+  // The classic packing runs beside whichever heuristic is chosen, so a proposal that is worse
+  // than it can be named as worse instead of being offered as the improvement.
+  const rpwBaseline = React.useMemo(() => {
+    if (!isOpen || algorithm === 'rpw') return null;
+    return runRPWOptimization(tasks, targetTime, stations);
+  }, [isOpen, algorithm, targetTime, tasks, stations]);
+
   React.useEffect(() => {
     setSubmissionFailed(false);
   }, [isOpen, optimizationResult]);
@@ -92,6 +104,8 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
 
   const effDelta = optimizedMetrics.lineBalancingEfficiencyPercent - currentMetrics.lineBalancingEfficiencyPercent;
   const ctDelta = optimizedMetrics.bottleneckCycleTime - currentMetrics.bottleneckCycleTime;
+  const comparison = rpwBaseline ? compareProposals(optimizationResult, rpwBaseline, targetTime) : null;
+  const baselineIsBetter = comparison?.better === 'baseline' && rpwBaseline !== null;
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={t('Deterministic Line Balancing Optimizer')} className="max-w-3xl">
@@ -110,6 +124,22 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
             <p className="mt-2">{t('Sequential station loads are used without dividing by operator count. These heuristics do not prove a global optimum or model machine/operator schedules.')}</p>
             {!canApply && <p className="mt-2">{t('Resolve the listed issues before saving or applying this proposal.')}</p>}
           </div>
+          {baselineIsBetter && rpwBaseline && (
+            <Banner
+              tone="warn"
+              title={t('A better balance exists on this line')}
+              action={<button type="button" onClick={() => setAlgorithm('rpw')} className={ghostButtonClass}>{t('Show the RPW proposal')}</button>}
+            >
+              {t('This proposal is a worse balance than RPW at the same target. Bottleneck {cycle}s against {baselineCycle}s; efficiency {efficiency}% against {baselineEfficiency}%; stations {stations} against {baselineStations}. Leveling keeps the stations it is given, so it can land above a fresh packing of the same line.', {
+                stations: optimizationResult.stationsCount,
+                cycle: optimizationResult.maxCycleTime.toFixed(1),
+                efficiency: optimizationResult.efficiencyPercent.toFixed(1),
+                baselineStations: rpwBaseline.stationsCount,
+                baselineCycle: rpwBaseline.maxCycleTime.toFixed(1),
+                baselineEfficiency: rpwBaseline.efficiencyPercent.toFixed(1),
+              })}
+            </Banner>
+          )}
           {submissionFailed && (
             <p role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-xs text-rose-200">
               {t('The proposal could not be saved. Review the project validation or storage error and try again.')}

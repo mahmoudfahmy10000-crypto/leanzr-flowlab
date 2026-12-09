@@ -13,11 +13,14 @@ import { useI18n } from '../i18n/index.tsx';
 export function ChangeoverPanel({
   project,
   taktSeconds,
+  lineCycleSeconds,
   readOnly = false,
   onChange,
 }: {
   project: FlowProject;
   taktSeconds: number;
+  /** The line's own bottleneck cycle, so a stop is charged at the rate the line really runs. */
+  lineCycleSeconds?: number;
   readOnly?: boolean;
   onChange: (next: FlowProject, note?: string) => void;
 }) {
@@ -63,6 +66,7 @@ export function ChangeoverPanel({
       toModelName,
       stations: project.stations,
       taktSeconds,
+      lineCycleSeconds,
       fromOperators,
       toOperators,
       smedStations: settings.smedStations,
@@ -71,7 +75,7 @@ export function ChangeoverPanel({
       unitValue: project.costing?.pricePerUnit,
       pitCrewLeadStations,
     }),
-    [fromModelName, toModelName, project.stations, taktSeconds, fromOperators, toOperators, settings.smedStations, breakStartsAtMinute, breakDurationMinutes, project.costing?.pricePerUnit, pitCrewLeadStations],
+    [fromModelName, toModelName, project.stations, taktSeconds, lineCycleSeconds, fromOperators, toOperators, settings.smedStations, breakStartsAtMinute, breakDurationMinutes, project.costing?.pricePerUnit, pitCrewLeadStations],
   );
 
   const currency = project.costing?.currency ?? 'EGP';
@@ -142,6 +146,12 @@ export function ChangeoverPanel({
             </div>
           ))}
         </div>
+
+        <p className="text-[11px] text-slate-400">
+          {plan.lossBasis === 'line_cycle'
+            ? `القطع الضايعة محسوبة على زمن دورة الخط الفعلي (${formatNumber(plan.lossBaseSeconds, 1)} ثانية) لأنه أبطأ من التاكت (${formatNumber(taktSeconds, 1)} ثانية)، مش على التاكت.`
+            : `القطع الضايعة محسوبة على التاكت (${formatNumber(plan.lossBaseSeconds, 1)} ثانية)، والخط مش أبطأ منه.`}
+        </p>
 
         {plan.recommendedLastUnitMinute !== null && (
           <Banner tone="ok">
