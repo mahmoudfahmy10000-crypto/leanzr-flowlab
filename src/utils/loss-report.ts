@@ -14,10 +14,27 @@ import type { FlowProject, LossDay } from '../types/flowlab.ts';
 import { absencePlan, evaluateProject } from './evaluate.ts';
 import { withDefaults } from './project-defaults.ts';
 
+/**
+ * The key a day is kept under: the factory day, plus the shift when the plant records a shift plan.
+ * A two-shift plant keeps one line per shift instead of overwriting the morning with the evening.
+ */
+export const logKey = (date: string, shiftId?: string | null) => (shiftId ? `${date}#${shiftId}` : date);
+
 export const dayKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 export const monthOf = (day: string) => day.slice(0, 7);
+
+/**
+ * What was really made against what the plan said. Null when either number is missing, so the
+ * screen shows a dash rather than a zero nobody recorded.
+ */
+export function deviationOf(day: LossDay): number | null {
+  const made = day.madeUnits;
+  if (made === null || made === undefined || !Number.isFinite(made)) return null;
+  if (day.plannedUnits === null || !Number.isFinite(day.plannedUnits)) return null;
+  return made - day.plannedUnits;
+}
 
 export interface MonthlyLoss {
   month: string;
@@ -35,7 +52,9 @@ export interface MonthlyLoss {
 }
 
 /** One day, measured with the same engine the morning screen uses. */
-export function snapshotDay(project: FlowProject, absentWorkerIds: string[], date = new Date()): LossDay {
+export function snapshotDay(
+  project: FlowProject, absentWorkerIds: string[], date = new Date(), shiftId?: string | null,
+): LossDay {
   const prepared = withDefaults(project);
   const plan = absencePlan(prepared, absentWorkerIds);
   const planned = plan.plan.before.capacityPerShift;
@@ -53,6 +72,7 @@ export function snapshotDay(project: FlowProject, absentWorkerIds: string[], dat
 
   return {
     date: dayKey(date),
+    ...(shiftId ? { shiftId } : {}),
     absentNames: (prepared.workers ?? []).filter((worker) => absentWorkerIds.includes(worker.id)).map((worker) => worker.name),
     plannedUnits: planned,
     actualUnits: actual,

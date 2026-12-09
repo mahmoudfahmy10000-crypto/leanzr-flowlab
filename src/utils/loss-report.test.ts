@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { FlowProject, LossDay } from '../types/flowlab.ts';
 import { sampleProjects } from './sample-projects.ts';
 import { withDefaults } from './project-defaults.ts';
-import { dayKey, monthlyLoss, snapshotDay } from './loss-report.ts';
+import { dayKey, deviationOf, logKey, monthlyLoss, snapshotDay } from './loss-report.ts';
 
 const day = (over: Partial<LossDay>): LossDay => ({
   date: '2026-12-01', absentNames: [], plannedUnits: 300, actualUnits: 300, lostUnits: 0,
@@ -83,4 +83,20 @@ test('a day is recorded with the engine the morning screen uses', () => {
   assert.ok(short.actualUnits !== null);
   assert.ok(short.lostUnits !== null && short.lostUnits >= 0);
   assert.equal(short.pricePerUnit, 100, 'the rates at the time travel with the day');
+});
+
+test('a two-shift day keeps one line per shift, and the made figure is compared to the plan', () => {
+  const morning = { ...day({ date: '2026-12-09' }), shiftId: 'sh1', madeUnits: 240 };
+  const evening = { ...day({ date: '2026-12-09' }), shiftId: 'sh2', madeUnits: 200 };
+  const fixture = project([]);
+  const report = monthlyLoss({
+    ...fixture,
+    lossLog: { [logKey('2026-12-09', 'sh1')]: morning, [logKey('2026-12-09', 'sh2')]: evening },
+  }, '2026-12');
+  assert.equal(report.days.length, 2, 'both shifts of the day are kept');
+  assert.equal(logKey('2026-12-09'), '2026-12-09', 'a plant with no shift plan keeps the plain day key');
+  assert.notEqual(logKey('2026-12-09', 'sh1'), logKey('2026-12-09', 'sh2'));
+  assert.equal(deviationOf(morning), 240 - (morning.plannedUnits as number));
+  assert.equal(deviationOf({ ...morning, madeUnits: null }), null, 'nothing made recorded means no difference, not zero');
+  assert.equal(deviationOf({ ...morning, madeUnits: undefined }), null);
 });

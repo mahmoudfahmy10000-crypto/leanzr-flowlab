@@ -6,11 +6,11 @@
  * with a currency on it, so this screen keeps one line per day the morning plan was confirmed and
  * adds them up. Where a selling price is missing, it says so instead of inventing pounds.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useProject } from '../hooks/useProject.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { Banner, LanguageToggle, Spinner, buttonClass, ghostButtonClass } from '../components/Shell.tsx';
-import { dayKey, monthOf, monthlyLoss, snapshotDay } from '../utils/loss-report.ts';
+import { dayKey, deviationOf, logKey, monthOf, monthlyLoss, snapshotDay } from '../utils/loss-report.ts';
 import { navigate } from '../router.ts';
 
 export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOut: () => void }) {
@@ -18,17 +18,39 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
   const { state, load, save } = useProject(projectId);
   const [month, setMonth] = useState(() => monthOf(dayKey(new Date())));
   const [note, setNote] = useState<string | null>(null);
+  const [made, setMade] = useState('');
   const project = state.project;
   const report = useMemo(() => (project ? monthlyLoss(project, month) : null), [project, month]);
 
   const today = dayKey(new Date());
-  const recorded = Boolean(project?.lossLog?.[today]);
+  // A two-shift plant records the morning and the evening separately.
+  const activeShift = (project?.shiftPlan ?? []).find((shift) => shift.id === project?.activeShiftId) ?? null;
+  const todayKey = logKey(today, activeShift?.id);
+  const todayEntry = project?.lossLog?.[todayKey] ?? null;
+  const recorded = Boolean(todayEntry);
+  useEffect(() => {
+    const saved = todayEntry?.madeUnits;
+    setMade(saved === null || saved === undefined ? '' : String(saved));
+  }, [todayEntry?.madeUnits, todayKey]);
+
+  // What the supervisor really counted off the line for this shift, kept beside the plan.
+  const saveMade = async () => {
+    if (!project) return;
+    const value = Number(made);
+    if (!Number.isFinite(value) || value < 0) return;
+    const base = todayEntry ?? snapshotDay(project, project.absentWorkerIds ?? [], new Date(), activeShift?.id ?? null);
+    const outcome = await save(
+      { ...project, lossLog: { ...(project.lossLog ?? {}), [todayKey]: { ...base, madeUnits: value } } },
+      t('Pieces made for {date} recorded', { date: today }),
+    );
+    setNote(outcome.ok ? null : t('That day was not saved to the server. It stays on this screen only.'));
+  };
 
   const recordToday = async () => {
     if (!project) return;
-    const snapshot = snapshotDay(project, project.absentWorkerIds ?? [], new Date());
+    const snapshot = snapshotDay(project, project.absentWorkerIds ?? [], new Date(), activeShift?.id ?? null);
     const outcome = await save(
-      { ...project, lossLog: { ...(project.lossLog ?? {}), [snapshot.date]: snapshot } },
+      { ...project, lossLog: { ...(project.lossLog ?? {}), [logKey(snapshot.date, activeShift?.id)]: snapshot } },
       t('Loss for {date} recorded', { date: snapshot.date }),
     );
     setNote(outcome.ok ? null : t('That day was not saved to the server. It stays on this screen only.'));
@@ -47,6 +69,10 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
   }
 
   const money = (value: number | null) => (value === null ? '—' : formatMoney(value, 0, report.currency));
+  const shiftName = (shiftId?: string) => (shiftId
+    ? (project.shiftPlan ?? []).find((shift) => shift.id === shiftId)?.name ?? '—'
+    : '—');
+  const todayDeviation = todayEntry ? deviationOf(todayEntry) : null;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -83,6 +109,40 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
             {recorded ? t('Record today again') : t('Record today')}
           </button>
         </section>
+
+        {activeShift && (
+          <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+            <h2 className="text-sm font-semibold">{t('What did this shift really make?')}</h2>
+            <p className="text-xs text-slate-400">
+              {t('{shift}: planned {planned} pieces. Type what the line actually counted and the difference is kept with the day.', {
+                shift: activeShift.name,
+                planned: todayEntry?.plannedUnits === null || todayEntry?.plannedUnits === undefined
+                  ? '—' : formatNumber(todayEntry.plannedUnits, 0),
+              })}
+            </p>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs">
+                <span className="block text-[10px] text-slate-400">{t('Pieces made')}</span>
+                <input
+                  type="number" min={0} step={1}
+                  className="w-28 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-sm font-mono text-white"
+                  value={made}
+                  placeholder={t('Not recorded')}
+                  onChange={(event) => setMade(event.target.value)}
+                />
+              </label>
+              <button type="button" className={buttonClass} onClick={() => void saveMade()}>{t('Save what was made')}</button>
+              {todayEntry && (
+                <span className="text-xs text-slate-300">
+                  {t('Made {made}, difference {difference} against the plan.', {
+                    made: todayEntry.madeUnits === null || todayEntry.madeUnits === undefined ? '—' : formatNumber(todayEntry.madeUnits, 0),
+                    difference: todayDeviation === null ? '—' : formatNumber(todayDeviation, 0),
+                  })}
+                </span>
+              )}
+            </div>
+          </section>
+        )}
 
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
@@ -123,11 +183,14 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
                 <thead className="bg-slate-900/70 text-xs text-slate-400">
                   <tr>
                     <th className="px-3 py-2 text-start">{t('Day')}</th>
+                    <th className="px-3 py-2 text-start">{t('Shift')}</th>
                     <th className="px-3 py-2 text-start">{t('Absent')}</th>
                     <th className="px-3 py-2 text-start">{t('Should have made')}</th>
                     <th className="px-3 py-2 text-start">{t('Could make')}</th>
                     <th className="px-3 py-2 text-start">{t('Pieces lost')}</th>
                     <th className="px-3 py-2 text-start">{t('Pieces recovered')}</th>
+                    <th className="px-3 py-2 text-start">{t('Made')}</th>
+                    <th className="px-3 py-2 text-start">{t('Difference')}</th>
                     <th className="px-3 py-2 text-start">{t('Overtime minutes')}</th>
                   </tr>
                 </thead>
@@ -135,11 +198,16 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
                   {report.days.map((entry) => (
                     <tr key={entry.date} className="border-t border-slate-800">
                       <td className="whitespace-nowrap px-3 py-2 tabular-nums">{entry.date}</td>
+                      <td className="px-3 py-2">{shiftName(entry.shiftId)}</td>
                       <td className="px-3 py-2">{entry.absentNames.length ? entry.absentNames.join('، ') : '—'}</td>
                       <td className="px-3 py-2 tabular-nums">{entry.plannedUnits === null ? '—' : formatNumber(entry.plannedUnits, 0)}</td>
                       <td className="px-3 py-2 tabular-nums">{entry.actualUnits === null ? '—' : formatNumber(entry.actualUnits, 0)}</td>
                       <td className="px-3 py-2 tabular-nums">{entry.lostUnits === null ? '—' : formatNumber(entry.lostUnits, 0)}</td>
                       <td className="px-3 py-2 tabular-nums">{entry.savedUnits === null ? '—' : formatNumber(entry.savedUnits, 0)}</td>
+                      <td className="px-3 py-2 tabular-nums">{entry.madeUnits === null || entry.madeUnits === undefined ? '—' : formatNumber(entry.madeUnits, 0)}</td>
+                      <td className={`px-3 py-2 tabular-nums ${deviationOf(entry) !== null && (deviationOf(entry) as number) < 0 ? 'text-rose-300' : ''}`}>
+                        {deviationOf(entry) === null ? '—' : formatNumber(deviationOf(entry) as number, 0)}
+                      </td>
                       <td className="px-3 py-2 tabular-nums">{entry.overtimeMinutes === null ? '—' : formatNumber(entry.overtimeMinutes, 0)}</td>
                     </tr>
                   ))}

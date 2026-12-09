@@ -9,6 +9,7 @@ import { absencePlan, evaluateProject } from '../utils/evaluate.ts';
 import { absenceSentence } from '../components/AbsencePanel.tsx';
 import { minuteLabel, recordedShifts, shiftCapacity, shiftWindow } from '../utils/shifts.ts';
 import { stationPeopleFor } from '../utils/evaluate.ts';
+import { deviationOf } from '../utils/loss-report.ts';
 import { ShiftSheet, type SheetRow } from '../report/ShiftSheet.tsx';
 import { SharePlanCard } from '../components/SharePlanCard.tsx';
 import { shiftShareLines } from '../utils/shift-share.ts';
@@ -60,6 +61,10 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
       shift: activeShift, people: stationPeopleFor(project),
     })
     : null;
+  // The last shift somebody recorded, so the morning opens with yesterday's number rather than a blank.
+  const lastRecorded = Object.values(project.lossLog ?? {})
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .find((entry) => entry.date !== new Date().toISOString().slice(0, 10) || Boolean(entry.shiftId)) ?? null;
   const chooseShift = (shiftId: string) => {
     void save({ ...project, activeShiftId: shiftId }).then((outcome) => {
       setAbsenceNote(outcome.ok ? null : t('The shift was not saved to the server. It stays on this screen only.'));
@@ -163,6 +168,24 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
             {capacity === null && (
               <p className="text-xs text-amber-300">{t('This shift has no recorded length, so its planned output is not shown.')}</p>
             )}
+          </section>
+        )}
+
+        {lastRecorded && (
+          <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+            <h2 className="text-sm font-semibold">{t('Last recorded shift')}</h2>
+            <p className="mt-0.5 text-xs text-slate-300">
+              {t('{date} · {shift} · planned {planned} · made {made} · difference {difference}', {
+                date: lastRecorded.date,
+                shift: lastRecorded.shiftId
+                  ? (project.shiftPlan ?? []).find((shift) => shift.id === lastRecorded.shiftId)?.name ?? '—'
+                  : '—',
+                planned: lastRecorded.plannedUnits === null ? '—' : formatNumber(lastRecorded.plannedUnits, 0),
+                made: lastRecorded.madeUnits === null || lastRecorded.madeUnits === undefined
+                  ? '—' : formatNumber(lastRecorded.madeUnits, 0),
+                difference: deviationOf(lastRecorded) === null ? '—' : formatNumber(deviationOf(lastRecorded) as number, 0),
+              })}
+            </p>
           </section>
         )}
 

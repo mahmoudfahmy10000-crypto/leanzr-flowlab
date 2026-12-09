@@ -365,9 +365,13 @@ export interface FlowProject {
 /** What one day cost: recorded when the morning plan is confirmed, kept for the monthly report. */
 export interface LossDay {
   date: string;
+  /** The shift this line is for. Absent on projects recorded before shifts existed, or with no plan. */
+  shiftId?: string;
   absentNames: string[];
   plannedUnits: number | null;
   actualUnits: number | null;
+  /** Pieces the supervisor counted off the line for this shift. Absent until somebody types it. */
+  madeUnits?: number | null;
   lostUnits: number | null;
   /** What the line would have made if the absentees' stages were simply left unmanned. */
   unmannedUnits: number | null;
