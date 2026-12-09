@@ -163,6 +163,8 @@ test('the health endpoint says which database is behind it', async () => {
     assert.equal(health.statusCode, 200);
     assert.equal(JSON.parse(health.body).ok, true);
     assert.ok(['pglite', 'postgres'].includes(JSON.parse(health.body).database));
+    // The commit is reported when the host tells us which one is running, and stays null when it does not.
+    assert.ok(JSON.parse(health.body).commit === null || typeof JSON.parse(health.body).commit === 'string');
   } finally {
     await app.close();
   }

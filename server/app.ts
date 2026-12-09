@@ -860,7 +860,13 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   app.get('/api/health', async (_request, reply) => {
     try {
       await db.query('SELECT 1');
-      return { ok: true, database: process.env.DATABASE_URL ? 'postgres' : 'pglite' };
+      // The commit the running server was built from, so a deploy can be checked from outside:
+      // a server-only change leaves the static bundle hash untouched. Null when the host does not say.
+      return {
+        ok: true,
+        database: process.env.DATABASE_URL ? 'postgres' : 'pglite',
+        commit: process.env.RENDER_GIT_COMMIT ?? process.env.GIT_COMMIT ?? null,
+      };
     } catch {
       return reply.code(503).send({ ok: false, database: 'unreachable' });
     }
