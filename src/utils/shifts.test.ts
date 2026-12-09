@@ -60,7 +60,9 @@ test('a rate never rescues an invalid model and never invents a takt claim', () 
 test('one shift is measured on its own, and a shift with no length claims nothing', () => {
   const plan = [shift('صباحي', 480, 480), shift('مسائي', 960, 450)];
   assert.deepEqual(shiftWindow(plan[0]), { startMinute: 480, endMinute: 960 });
-  assert.equal(minuteLabel(960, (value, digits = 0) => String(value).padStart(digits, '0')), '16:00');
+  assert.equal(minuteLabel(960, (value, digits = 0) => String(value).padStart(Math.max(digits, 1), '0')), '16:00');
+  // Arabic digits pad in Arabic: 8:05 must not come back as a Latin zero beside Arabic-Indic digits.
+  assert.equal(minuteLabel(485, (value, digits = 0) => value.toLocaleString('ar-EG', { minimumFractionDigits: digits, maximumFractionDigits: digits })), '٨:٠٥');
   const single = shiftCapacity({
     stations: stations(), tasks, params: params({ plannedDowntimeMinutesPerShift: 40 }), shift: plan[0],
   });

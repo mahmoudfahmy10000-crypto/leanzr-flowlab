@@ -96,7 +96,10 @@ export function minuteLabel(minute: number, format: (value: number, digits?: num
   const wrapped = ((Math.round(minute) % 1440) + 1440) % 1440;
   const hours = Math.floor(wrapped / 60);
   const minutes = wrapped % 60;
-  return `${format(hours, 0)}:${minutes < 10 ? `0${format(minutes, 0)}` : format(minutes, 0)}`;
+  // The minutes pad in the reader's own zero, so Arabic gets ٨:٠٥ and never a Latin 0 beside it.
+  const zero = format(0, 0);
+  const minutesText = format(minutes, 0);
+  return `${format(hours, 0)}:${minutes < 10 ? `${zero}${minutesText}` : minutesText}`;
 }
 
 /**

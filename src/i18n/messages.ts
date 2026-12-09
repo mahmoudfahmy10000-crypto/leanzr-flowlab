@@ -1021,4 +1021,5 @@ export const ar: Record<string, string> = {
   'This shift: {minutes} minutes of work after downtime, takt {takt}s, and {output} pieces if the line runs as planned.': 'الوردية دي: {minutes} دقيقة شغل بعد التوقفات، التاكت {takt} ث، و{output} قطعة لو الخط مشي زي الخطة.',
   'This shift has no recorded length, so its planned output is not shown.': 'الوردية دي مدةها مش مسجّلة، فإنتاجها المخطط مش معروض.',
   'The shift was not saved to the server. It stays on this screen only.': 'الوردية متحفظتش على السيرفر. هتفضل على الشاشة دي بس.',
+  'Capacity after today\'s absences': 'القدرة بعد غياب النهاردة',
 };

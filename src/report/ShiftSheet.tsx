@@ -43,7 +43,7 @@ export function ShiftSheet({ project, rows, takt, outputPerShift, note, shift }:
             <div>{t('Shift')}: {shift.name} · {shift.window} · {formatNumber(shift.lengthMinutes, 0)} {t('min')}</div>
           )}
           <div>{t('Customer takt')}: {takt === null ? '—' : `${formatNumber(takt, 1)}s`}</div>
-          <div>{t('Capacity per shift')}: {outputPerShift === null ? '—' : Math.floor(outputPerShift)}</div>
+          <div>{t('Capacity after today\'s absences')}: {outputPerShift === null ? '—' : formatNumber(Math.floor(outputPerShift), 0)}</div>
         </div>
       </div>
       <table className="w-full border-collapse text-sm">
