@@ -873,4 +873,5 @@ export const ar: Record<string, string> = {
   'That change was not saved to the server. It stays on this screen only.': 'التغيير ده متحفظش على السيرفر. هيفضل على الشاشة دي بس.',
   'Layout & Blocks': 'الـ Layout والبلوكات',
   'Save plan': 'حفظ الخطة',
+  'Changeover': 'التحول بين الموديلات',
 };

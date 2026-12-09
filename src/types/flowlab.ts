@@ -11,6 +11,8 @@ export type ErgonomicRating = 'low' | 'moderate' | 'high';
 
 export type LineSide = 'L' | 'R' | 'E' | 'B';
 export type LayoutType = 'single' | 'two-sided' | 'u-cell' | 'l-cell';
+export type ProductOrientation = 'any' | 'upright' | 'back' | 'bottom' | 'tilted';
+export type WorkZone = 'any' | 'top' | 'bottom' | 'front' | 'back' | 'inside';
 
 export interface TaskElement {
   id: string;
@@ -39,6 +41,20 @@ export interface WorkBlock {
   requiredCapabilities?: string[];
   incompatibleWith?: string[];
   splitPenaltySec?: number;
+  /** Required product orientation (upright / back / bottom / tilted). */
+  orientation?: ProductOrientation;
+  /** Physical work zone around the product to prevent L/R hand collisions. */
+  zone?: WorkZone;
+  /** Whether this block can be pulled off the main conveyor as an offline sub-assembly/feeder. */
+  canMoveOffline?: boolean;
+  /** Primary hand tool / fixture id; switching tools within a station incurs toolChangeSec. */
+  toolId?: string;
+  /** Ergonomic strain level for heavy-lift / fatigue station caps. */
+  ergonomics?: ErgonomicRating;
+  /** Poka-Yoke / QA placement role: inspection blocks auto-place after critical and before cover. */
+  qaRole?: 'none' | 'critical' | 'inspection' | 'cover';
+  /** Periodic task frequency: e.g. 10 means this block runs once every 10 units (amortized per piece). */
+  everyNUnits?: number;
 }
 
 export interface BlockEdge {
@@ -53,6 +69,12 @@ export interface LineLayout {
   type: LayoutType;
   stepWalkSec?: number;
   capabilityCaps?: Record<string, number>;
+  /** Seconds lost when an operator switches between different toolIds on the same station. */
+  toolChangeSec?: number;
+  /** Max number of high-ergonomic-strain blocks allowed on a single station (e.g. 1). */
+  maxHighErgoPerStation?: number;
+  /** Moving conveyor station boundary time window (seconds) before operator drifts into next station. */
+  conveyorPitchSec?: number;
 }
 
 export interface Task {
@@ -116,6 +138,8 @@ export interface Workstation {
   capabilities?: string[];
   /** Fully locks the station (optional; partial locks use pinned WorkBlocks). */
   locked?: boolean;
+  /** Product orientation at this station (e.g. upright before flip station, bottom after flip). */
+  orientation?: ProductOrientation;
 }
 
 /** A skill level and the speed factor it applies to a stage's base time (1 = standard). */
