@@ -15,6 +15,7 @@ import { OptimizerModal } from '../components/OptimizerModal.tsx';
 import { WorkersPanel } from '../components/WorkersPanel.tsx';
 import { AbsencePanel } from '../components/AbsencePanel.tsx';
 import { MoneyPanel } from '../components/MoneyPanel.tsx';
+import { CapacityPanel } from '../components/CapacityPanel.tsx';
 import { StationsPanel } from '../components/StationsPanel.tsx';
 import { LayoutPanel } from '../components/LayoutPanel.tsx';
 import { ChangeoverPanel } from '../components/ChangeoverPanel.tsx';
@@ -24,7 +25,7 @@ import { Banner, buttonClass, ghostButtonClass, LanguageToggle } from '../compon
 import { useI18n } from '../i18n/index.tsx';
 import { createScenarioSnapshot } from '../utils/storage.ts';
 
-type Tab = 'board' | 'stations' | 'layout' | 'changeover' | 'models' | 'workers' | 'absence' | 'money' | 'import' | 'precedence' | 'scenarios';
+type Tab = 'board' | 'stations' | 'layout' | 'changeover' | 'models' | 'schedule' | 'workers' | 'absence' | 'money' | 'import' | 'precedence' | 'scenarios';
 
 export function StudioWorkspace({
   project, revision, access, saving, saveError, offline, onCommit, onOpenReport, onOpenStudy, onShowHistory, onBack, onSignOut,
@@ -173,6 +174,7 @@ export function StudioWorkspace({
     { id: 'layout', label: t('Layout & Blocks') },
     { id: 'changeover', label: t('Changeover') },
     { id: 'models', label: t('Models') },
+    { id: 'schedule', label: t('Delivery dates') },
     { id: 'workers', label: t('Workers') },
     { id: 'absence', label: t('Absence') },
     { id: 'money', label: t('Money') },
@@ -282,6 +284,9 @@ export function StudioWorkspace({
           <ModelsPanel project={project} readOnly={readOnly} onChange={(next) => { void commit(next); }} />
         )}
 
+        {tab === 'schedule' && (
+          <CapacityPanel project={project} readOnly={readOnly} onChange={(next) => { void commit(next); }} />
+        )}
         {tab === 'workers' && (
           <WorkersPanel project={project} readOnly={readOnly} onChange={(next) => { void commit(next); }} />
         )}

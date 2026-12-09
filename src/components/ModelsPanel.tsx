@@ -49,6 +49,12 @@ export function ModelsPanel({ project, readOnly, onChange }: {
                   value={model.mixPercent}
                   onChange={(event) => patch(model.id, { mixPercent: Number(event.target.value) || 0 })} />
               </label>
+              <label className="w-40 text-sm">
+                <span className="block text-xs text-slate-400">{t('Due date')}</span>
+                <input className={inputClass} type="date" disabled={readOnly}
+                  value={model.dueDate ?? ''}
+                  onChange={(event) => patch(model.id, { dueDate: event.target.value || undefined })} />
+              </label>
               {!readOnly && (
                 <button type="button" className={`${ghostButtonClass} min-w-16 whitespace-nowrap`} aria-label={t('Remove')} onClick={() => set(models.filter((entry) => entry.id !== model.id))}>
                   {t('Remove')}

@@ -40,6 +40,17 @@ export function scheduledMinutesPerDay(params: OperatingParameters): number | nu
   return null;
 }
 
+/** Minutes the plant actually runs in one working day: the shift lengths less the planned downtime. */
+export function availableMinutesPerDay(params: OperatingParameters): number | null {
+  const scheduled = scheduledMinutesPerDay(params);
+  if (scheduled === null || scheduled <= 0) return null;
+  const shifts = Number.isFinite(params.shiftsPerDay) && params.shiftsPerDay > 0 ? params.shiftsPerDay : 1;
+  const downtime = Number.isFinite(params.plannedDowntimeMinutesPerShift) && params.plannedDowntimeMinutesPerShift > 0
+    ? params.plannedDowntimeMinutesPerShift : 0;
+  const available = scheduled - downtime * shifts;
+  return available > 0 ? available : null;
+}
+
 /** The weekdays the plant runs, or null when no calendar is recorded. */
 export function recordedWorkingDays(calendar?: FactoryCalendar | null): number[] | null {
   const days = (calendar?.workingDays ?? []).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
