@@ -43,7 +43,7 @@ export const ar: Record<string, string> = {
   '{station} was covered by {worker} from {donor}; the station that gave them up loses {cost}s a unit.': '{station} اتغطّت بـ {worker} من {donor}؛ والمحطة اللي سابت الفرد خسرت {cost} ثانية في الوحدة.',
   '{station} was covered by {worker}, who was free on the line.': '{station} اتغطّت بـ {worker}، وكان فاضي على الخط.',
   '{station} was covered by moving {tasks} to {stations}.': '{station} اتغطّت بنقل {tasks} لمحطات {stations}.',
-  '{station} could not be covered: {reason}.': '{station} ماتغطّتش: {reason}.',
+  '{station} could not be covered: nobody on the line is qualified, and {tasks} could not move to a neighbouring station.': '{station} ماتغطّتش: مفيش حد على الخط مؤهّل ليها، و{tasks} ماعرفوش ينتقلوا لمحطة جنبها.',
   'Load after the plan:': 'الحمل بعد الخطة:',
   // ---- sharing
   'Share with somebody outside this factory': 'شارك الخط مع حد بره المصنع',

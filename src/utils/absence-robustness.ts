@@ -43,8 +43,8 @@ export interface AbsenceScenario {
   backfills?: Backfill[];
   /** Steps moved to a neighbouring station when nobody qualified was on the line. */
   splits?: SplitMove[];
-  /** Stations that could not be covered at all, with the reason. */
-  uncovered?: { stationId: string; code: string; reason: string }[];
+  /** Stations that could not be covered at all, with a stable reason code and the steps left behind. */
+  uncovered?: { stationId: string; code: string; reason: string; tasks: string[] }[];
   /** Where the work stands after the cover plan: the per-station load, so the trade is visible. */
   stationLoads?: { code: string; seconds: number }[];
 }

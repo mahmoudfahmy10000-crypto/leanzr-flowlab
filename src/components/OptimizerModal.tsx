@@ -531,7 +531,9 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
                   )}
                   {(deepestWorst.uncovered ?? []).map((entry) => (
                     <p key={`uncovered-${entry.code}`} className="text-rose-300">
-                      {t('{station} could not be covered: {reason}.', { station: entry.code, reason: entry.reason })}
+                      {t('{station} could not be covered: nobody on the line is qualified, and {tasks} could not move to a neighbouring station.', {
+                        station: entry.code, tasks: entry.tasks.join(listSeparator),
+                      })}
                     </p>
                   ))}
                   {(deepestWorst.stationLoads ?? []).length > 0 && (

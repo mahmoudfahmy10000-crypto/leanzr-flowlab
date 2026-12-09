@@ -54,8 +54,8 @@ export interface CoverPlan {
   shortStations: string[];
   backfills: Backfill[];
   splits: SplitMove[];
-  /** Stations that could not be covered at all, with the reason. */
-  uncovered: { stationId: string; code: string; reason: string }[];
+  /** Stations that could not be covered at all, with a stable reason code and the steps left behind. */
+  uncovered: { stationId: string; code: string; reason: string; tasks: string[] }[];
   /** People-equivalents standing on each station after the plan is carried out. */
   people: Record<string, number>;
   /** The steps as they stand after any split. */
@@ -140,7 +140,7 @@ export function coverAbsence(
 
   const backfills: Backfill[] = [];
   const splits: SplitMove[] = [];
-  const uncovered: { stationId: string; code: string; reason: string }[] = [];
+  const uncovered: { stationId: string; code: string; reason: string; tasks: string[] }[] = [];
   const shortStations: string[] = [];
   const standsSomewhere = (id: string) => Object.values(standing).some((ids) => ids.includes(id));
   const peopleNow = () => rosterPeople(roster, standing);
@@ -236,9 +236,10 @@ export function coverAbsence(
     }
     splits.push(...placed);
     if (failed.length) {
+      // A stable code, so the screen can say it in the reader's language instead of shipping English.
       uncovered.push({
-        stationId: station.id, code: station.code,
-        reason: `no qualified worker on the line, and ${failed.map((task) => task.code).join('، ')} could not move to a neighbouring station`,
+        stationId: station.id, code: station.code, reason: 'no_cover_possible',
+        tasks: failed.map((task) => task.code),
       });
     } else {
       // The steps moved, so the station is covered by its neighbours rather than by a person.

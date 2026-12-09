@@ -108,7 +108,8 @@ test('a step that cannot move is the only case reported as uncovered', () => {
   assert.equal(plan.splits.length, 0);
   assert.equal(plan.uncovered.length, 1);
   assert.equal(plan.uncovered[0].code, 'ST-01');
-  assert.match(plan.uncovered[0].reason, /OP-010/);
+  assert.equal(plan.uncovered[0].reason, 'no_cover_possible');
+  assert.deepEqual(plan.uncovered[0].tasks, ['OP-010']);
 });
 
 test('on a recorded crew the absence is covered, so the line does not drop to zero', () => {
