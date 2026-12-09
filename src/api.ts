@@ -178,6 +178,7 @@ export const realApi = {
   factories: async () => (await request<{ orgs: FactorySummary[] }>('/api/me/orgs')).orgs,
   adminOrgs: async () => (await request<{ orgs: AdminOrgRow[] }>('/api/admin/orgs')).orgs,
   adminOrg: (id: string) => request<AdminOrgDetail>(`/api/admin/orgs/${id}`),
+  adminSetOrgPlan: (id: string, plan: string, subscriptionStatus: string) => request<{ org: AdminOrgDetail['org'] }>(`/api/admin/orgs/${id}/plan`, { method: 'PATCH', body: JSON.stringify({ plan, subscriptionStatus }) }),
   switchOrg: (orgId: string) => post<{ ok: boolean; orgId: string; role: OrgRole }>('/api/auth/switch-org', { orgId }),
 
   projects: async () => {

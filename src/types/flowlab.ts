@@ -9,6 +9,52 @@ export type TaskCategory = 'VA' | 'NVAR' | 'NVA';
 
 export type ErgonomicRating = 'low' | 'moderate' | 'high';
 
+export type LineSide = 'L' | 'R' | 'E' | 'B';
+export type LayoutType = 'single' | 'two-sided' | 'u-cell' | 'l-cell';
+
+export interface TaskElement {
+  id: string;
+  name: string;
+  humanSec: number;
+  machineAutoSec?: number;
+  category?: TaskCategory;
+}
+
+export interface WorkBlockWindow {
+  minPos?: number;
+  maxPos?: number;
+  beforeBlockIds?: string[];
+  afterBlockIds?: string[];
+}
+
+export interface WorkBlock {
+  id: string;
+  name?: string;
+  parentTaskIds: string[];
+  elementIds?: string[];
+  mode: 'pinned' | 'atomic' | 'windowed' | 'soft_splittable';
+  side?: LineSide;
+  fixedStationId?: string | null;
+  window?: WorkBlockWindow;
+  requiredCapabilities?: string[];
+  incompatibleWith?: string[];
+  splitPenaltySec?: number;
+}
+
+export interface BlockEdge {
+  fromBlockId: string;
+  toBlockId: string;
+  kind: 'hard' | 'immediate' | 'time_lag' | 'or_group';
+  minLagSec?: number;
+  maxLagSec?: number;
+}
+
+export interface LineLayout {
+  type: LayoutType;
+  stepWalkSec?: number;
+  capabilityCaps?: Record<string, number>;
+}
+
 export interface Task {
   id: string;
   code: string; // e.g. "OP-010"
@@ -31,6 +77,12 @@ export interface Task {
   zoneId?: string | null;
   /** Task ids that must not share a station with this one. */
   apartFrom?: string[];
+  /** Sub-elements when a task can be split into independent work blocks. */
+  elements?: TaskElement[];
+  /** Required side on a two-sided line (L/R/E/B). */
+  side?: LineSide;
+  /** Required station utilities, fixtures, or tools. */
+  requiredCapabilities?: string[];
 }
 
 /** A part number on a mixed-model line, and its share of the volume. */
@@ -56,6 +108,14 @@ export interface Workstation {
   fixed?: boolean;
   /** Capabilities present at this station. Empty or absent means not recorded, not "no skills". */
   skills?: string[];
+  /** Physical position along the conveyor/cell (1-based). */
+  position?: number;
+  /** Physical side on a two-sided line. */
+  side?: 'L' | 'R' | 'center';
+  /** Utilities, workbenches, and fixtures mounted at this station. */
+  capabilities?: string[];
+  /** Fully locks the station (optional; partial locks use pinned WorkBlocks). */
+  locked?: boolean;
 }
 
 /** A skill level and the speed factor it applies to a stage's base time (1 = standard). */
@@ -200,6 +260,12 @@ export interface FlowProject {
   hourlyActuals?: Record<string, number[]>;
   /** One line per day the morning plan was recorded, keyed by the factory day. */
   lossLog?: Record<string, LossDay>;
+  /** Optional physical line layout (single, two-sided, U-cell). */
+  layout?: LineLayout;
+  /** Optional explicit work blocks for partial locking, atomic groups, and sub-operation splits. */
+  workBlocks?: WorkBlock[];
+  /** Optional precedence/timing edges between work blocks. */
+  blockEdges?: BlockEdge[];
 }
 
 /** What one day cost: recorded when the morning plan is confirmed, kept for the monthly report. */

@@ -1,15 +1,15 @@
 /**
  * Constraints the optimizer must obey before it is allowed to move anything:
  * a task tied to its station never moves, tasks in one zone stay on one station,
- * tasks that must stay apart never share a station, and a task only goes where
- * the station has the skill it needs. Every refusal is reported, never silent.
+ * tasks that must stay apart never share a station, a task only goes where the station
+ * has the skill/capabilities and side it needs. Every refusal is reported, never silent.
  */
 import type { Task, Workstation } from '../types/flowlab.ts';
 import { tr } from '../i18n/index.tsx';
 
 export interface ConstraintBlock {
   taskId: string;
-  code: 'pinned_conflict' | 'no_station' | 'skill' | 'apart' | 'zone';
+  code: 'pinned_conflict' | 'no_station' | 'skill' | 'apart' | 'zone' | 'side' | 'capability';
   message: string;
 }
 
@@ -23,7 +23,7 @@ export interface Unit {
 }
 
 export function stationIsFixed(station: Workstation | undefined): boolean {
-  return Boolean(station?.fixed);
+  return Boolean(station?.fixed || station?.locked);
 }
 
 /** A task the optimizer may not move: flagged itself, or standing on a fixed station. */
@@ -81,12 +81,33 @@ export function buildUnits(tasks: Task[], stations: Workstation[]): { units: Uni
 
 /** Why a unit may not stand on a station, or null when it may. */
 export function stationRefusal(unit: Unit, station: Workstation, placed: Map<string, string>, allTasks: Task[]): ConstraintBlock | null {
-  if (station.fixed) {
+  if (station.fixed || station.locked) {
     return {
       taskId: unit.members[0].id,
       code: 'no_station',
       message: tr('{station} is a fixed machine cell: it keeps its own work and takes nothing from the optimizer.', { station: station.code }),
     };
+  }
+  const stSide = station.side ?? 'center';
+  for (const member of unit.members) {
+    if ((member.side === 'L' && stSide === 'R') || (member.side === 'R' && stSide === 'L')) {
+      return {
+        taskId: member.id,
+        code: 'side',
+        message: `${member.code} requires side ${member.side}, but ${station.code} is on side ${stSide}.`,
+      };
+    }
+  }
+  const stationCaps = (station.capabilities ?? []).map((cap) => cap.trim().toLocaleLowerCase()).filter(Boolean);
+  for (const member of unit.members) {
+    const reqCaps = (member.requiredCapabilities ?? []).map((cap) => cap.trim().toLocaleLowerCase()).filter(Boolean);
+    if (stationCaps.length && reqCaps.some((cap) => !stationCaps.includes(cap))) {
+      return {
+        taskId: member.id,
+        code: 'capability',
+        message: `${member.code} requires equipment/utilities (${(member.requiredCapabilities ?? []).join(', ')}) not mounted on ${station.code}.`,
+      };
+    }
   }
   const stationSkills = (station.skills ?? []).map((skill) => skill.trim().toLocaleLowerCase()).filter(Boolean);
   for (const member of unit.members) {

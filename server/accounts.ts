@@ -64,7 +64,7 @@ const isUniqueViolation = (problem: unknown) =>
 
 export function accounts(db: Db) {
   const userByEmail = async (email: string) =>
-    (await db.query<UserRow>('SELECT id, org_id, name, email, password_hash, role, locale, must_change_password, token_version FROM users WHERE lower(email) = $1', [email])).rows[0];
+    (await db.query<UserRow>('SELECT id, org_id, name, email, password_hash, role, locale, must_change_password, token_version, disabled_at FROM users WHERE lower(email) = $1', [email])).rows[0];
 
   const orgById = async (orgId: string) =>
     (await db.query<OrgRow>('SELECT id, name, plan, subscription_status, created_at, sector FROM organizations WHERE id = $1', [orgId])).rows[0];
@@ -180,7 +180,7 @@ export function accounts(db: Db) {
       if (newPassword.length < 8) throw new AccountError(400, 'password_too_short');
       if (!session.mustChangePassword) {
         const row = (await db.query<{ password_hash: string }>(
-          'SELECT password_hash FROM users WHERE id = $1 AND org_id = $2', [session.userId, session.orgId])).rows[0];
+          'SELECT password_hash FROM users WHERE id = $1', [session.userId])).rows[0];
         if (!row || !(await verifyPassword(currentPassword, row.password_hash))) throw new AccountError(401, 'current_password_wrong');
       }
       // Every other session for this account dies with the old password. The caller gets a

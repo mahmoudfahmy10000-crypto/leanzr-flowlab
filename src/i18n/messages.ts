@@ -871,4 +871,6 @@ export const ar: Record<string, string> = {
   'Run in this order and the line pays {saved} minutes less for switching than in the listed order.': 'لو شغّلت بالترتيب ده، الخط هيدفع {saved} دقيقة أقل في التغيير عن ترتيب القايمة.',
   'Changeover time saved': 'وقت التغيير اتحفظ',
   'That change was not saved to the server. It stays on this screen only.': 'التغيير ده متحفظش على السيرفر. هيفضل على الشاشة دي بس.',
+  'Layout & Blocks': 'الـ Layout والبلوكات',
+  'Save plan': 'حفظ الخطة',
 };

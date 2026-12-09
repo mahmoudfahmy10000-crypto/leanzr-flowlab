@@ -5,7 +5,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: leanzr
-      POSTGRES_PASSWORD: leanzr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leanzr}
       POSTGRES_DB: leanzr
     volumes:
       - leanzr-db:/var/lib/postgresql/data
@@ -21,13 +21,24 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://leanzr:leanzr@db:5432/leanzr
+      DATABASE_URL: postgres://leanzr:${POSTGRES_PASSWORD:-leanzr}@db:5432/leanzr
       # Required, with no default: a shared fallback secret would let anyone mint a session.
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (openssl rand -base64 48)}
       PORT: 8787
       SITE_DIR: /app/dist-site
+      APP_URL: ${APP_URL:-http://localhost:8787}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_STARTER: ${STRIPE_PRICE_STARTER:-}
+      STRIPE_PRICE_PRO: ${STRIPE_PRICE_PRO:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_SECURE: ${SMTP_SECURE:-0}
+      SUPER_ADMIN_EMAILS: ${SUPER_ADMIN_EMAILS:-}
     ports:
       - "8787:8787"
     # Schema on start, never the demo seed: seeding on every boot would recreate a demo factory

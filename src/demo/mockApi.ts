@@ -110,6 +110,7 @@ export const demoApi = {
   shares: () => delay([]),
   adminOrgs: () => delay([]),
   adminOrg: () => delay({ org: { id: ORG.id, name: ORG.name, plan: 'pro', subscription_status: 'active', created_at: new Date().toISOString() }, members: [], projects: [] }),
+  adminSetOrgPlan: (_id: string, plan: string, subscriptionStatus: string) => delay({ org: { id: ORG.id, name: ORG.name, plan, subscription_status: subscriptionStatus, created_at: new Date().toISOString() } }),
   switchOrg: () => delay({ ok: true, orgId: ORG.id, role: ORG.role }),
   billing: () => delay({
     plan: 'pro', subscriptionStatus: 'active', trialEnds: null, trialDaysLeft: 0, trialExpired: false,

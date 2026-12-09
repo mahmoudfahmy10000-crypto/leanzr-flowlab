@@ -16,13 +16,14 @@ import { WorkersPanel } from '../components/WorkersPanel.tsx';
 import { AbsencePanel } from '../components/AbsencePanel.tsx';
 import { MoneyPanel } from '../components/MoneyPanel.tsx';
 import { StationsPanel } from '../components/StationsPanel.tsx';
+import { LayoutPanel } from '../components/LayoutPanel.tsx';
 import { ImportPanel } from '../components/ImportPanel.tsx';
 import { ModelsPanel } from '../components/ModelsPanel.tsx';
 import { Banner, buttonClass, ghostButtonClass, LanguageToggle } from '../components/Shell.tsx';
 import { useI18n } from '../i18n/index.tsx';
 import { createScenarioSnapshot } from '../utils/storage.ts';
 
-type Tab = 'board' | 'stations' | 'models' | 'workers' | 'absence' | 'money' | 'import' | 'precedence' | 'scenarios';
+type Tab = 'board' | 'stations' | 'layout' | 'models' | 'workers' | 'absence' | 'money' | 'import' | 'precedence' | 'scenarios';
 
 export function StudioWorkspace({
   project, revision, access, saving, saveError, offline, onCommit, onOpenReport, onOpenStudy, onShowHistory, onBack, onSignOut,
@@ -161,6 +162,7 @@ export function StudioWorkspace({
   const tabs: { id: Tab; label: string }[] = [
     { id: 'board', label: t('Board') },
     { id: 'stations', label: t('Stations') },
+    { id: 'layout', label: t('Layout & Blocks') },
     { id: 'models', label: t('Models') },
     { id: 'workers', label: t('Workers') },
     { id: 'absence', label: t('Absence') },
@@ -242,6 +244,15 @@ export function StudioWorkspace({
 
         {tab === 'stations' && (
           <StationsPanel project={project} readOnly={readOnly} onChange={(next) => { void commit(next); }} />
+        )}
+
+        {tab === 'layout' && (
+          <LayoutPanel
+            project={project}
+            taktSeconds={metrics.taktTimeSeconds}
+            readOnly={readOnly}
+            onChange={(next, note) => { void commit(next, note); }}
+          />
         )}
 
         {tab === 'import' && (

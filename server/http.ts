@@ -58,5 +58,6 @@ export function studyElements(elements: unknown): unknown[] {
       if (typeof cycle !== 'number' || !Number.isFinite(cycle) || cycle < 0) throw new PayloadError('study_cycles_invalid');
     }
   }
+  if (JSON.stringify(elements).length > 6_000_000) throw new PayloadError('study_elements_too_large');
   return elements;
 }

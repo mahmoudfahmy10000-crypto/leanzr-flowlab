@@ -13,12 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      # Baseline has no lockfile and declares conflicting Vite/esbuild peer ranges.
-      # Keep dependency maintenance separate; do not rewrite its manifest resolution here.
-      - run: npm install --legacy-peer-deps --package-lock=false --no-audit --no-fund
+      - run: npm ci --legacy-peer-deps --no-audit --no-fund
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npm run site
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

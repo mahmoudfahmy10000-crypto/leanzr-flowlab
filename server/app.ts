@@ -71,7 +71,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
 
   // Behind Nginx, Cloudflare or a PaaS router every factory arrives from the proxy's address,
   // so the rate limit has to see the forwarded one.
-  const app = Fastify({ logger: options.logger ?? false, trustProxy: options.trustProxy ?? process.env.TRUST_PROXY === '1' });
+  const app = Fastify({ logger: options.logger ?? false, trustProxy: options.trustProxy ?? process.env.TRUST_PROXY === '1', bodyLimit: 8 * 1024 * 1024 });
 
   // A payload that fails the shape checks is a 400 with a code the client already understands;
   // anything else keeps its own status instead of being flattened into a generic failure.
@@ -171,6 +171,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     // A finished trial stops writes, keeps every read. Nothing is hidden or deleted.
     const org = (await db.query<{ plan: string; subscription_status: string; created_at: string }>(
       'SELECT plan, subscription_status, created_at FROM organizations WHERE id = $1', [session.orgId])).rows[0];
+    if (org && org.plan === 'canceled') {
+      reply.code(402).send({ error: 'subscription_canceled' });
+      return null;
+    }
     if (org && trialExpired({ plan: org.plan, status: org.subscription_status, createdAt: org.created_at, days: trialDays })) {
       reply.code(402).send({ error: 'trial_expired', trialEndsAt: trialEndsAt(org.created_at, trialDays) });
       return null;
@@ -238,6 +242,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   app.post('/api/users/invite', async (request, reply) => {
     const session = await requireOwner(request, reply);
     if (!session) return;
+    const orgState = (await db.query<{ plan: string; subscription_status: string; created_at: string }>('SELECT plan, subscription_status, created_at FROM organizations WHERE id = $1', [session.orgId])).rows[0];
+    if (orgState && orgState.plan === 'canceled') return reply.code(402).send({ error: 'subscription_canceled' });
+    if (orgState && trialExpired({ plan: orgState.plan, status: orgState.subscription_status, createdAt: orgState.created_at, days: trialDays })) {
+      return reply.code(402).send({ error: 'trial_expired', trialEndsAt: trialEndsAt(orgState.created_at, trialDays) });
+    }
     const body = request.body as { name?: string; email?: string; role?: Role };
     const role = body.role === 'engineer' || body.role === 'viewer' ? body.role : null;
     const result = await accountsApi.invite(session, { name: body.name ?? '', email: body.email ?? '', role });
@@ -347,7 +356,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
        WHERE org_id = $1 AND id = $5 AND revision = $6 AND archived = false RETURNING ${projectRow}`,
       [JSON.stringify(data), body.name ?? null, session.userId, id, body.revision]);
     if (!updated.rows.length) {
-      const current = (await scoped(session.orgId, `SELECT ${projectRow} FROM projects WHERE org_id = $1 AND id = $2`, [id])).rows[0];
+      const current = (await scoped(ownerOrg, `SELECT ${projectRow} FROM projects WHERE org_id = $1 AND id = $2`, [id])).rows[0];
       if (!current) return reply.code(404).send({ error: 'not_found' });
       return reply.code(409).send({ error: 'revision_conflict', current });
     }
@@ -677,6 +686,29 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     return { org, members, projects };
   });
 
+  /** Manual B2B plan activation (for invoice / bank-transfer factory contracts). */
+  app.patch('/api/admin/orgs/:id/plan', async (request, reply) => {
+    const session = await requireSuperAdmin(request, reply);
+    if (!session) return;
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as { plan?: string; subscriptionStatus?: string };
+    const allowedPlans = new Set(['trial', 'starter', 'pro', 'past_due', 'canceled']);
+    const allowedStatuses = new Set(['trialing', 'active', 'past_due', 'canceled']);
+    if (!body.plan || !allowedPlans.has(body.plan)) {
+      return reply.code(400).send({ error: 'invalid_plan' });
+    }
+    const status = body.subscriptionStatus ?? (body.plan === 'trial' ? 'trialing' : body.plan === 'canceled' ? 'canceled' : body.plan === 'past_due' ? 'past_due' : 'active');
+    if (!allowedStatuses.has(status)) {
+      return reply.code(400).send({ error: 'invalid_subscription_status' });
+    }
+    const updated = (await db.query<{ id: string; name: string; plan: string; subscription_status: string; created_at: string }>(
+      'UPDATE organizations SET plan = $1, subscription_status = $2 WHERE id = $3 RETURNING id, name, plan, subscription_status, created_at',
+      [body.plan, status, id],
+    )).rows[0];
+    if (!updated) return reply.code(404).send({ error: 'not_found' });
+    return { org: updated };
+  });
+
   // ---------------------------------------------------------------- billing
   const orgBilling = async (orgId: string) =>
     (await db.query<{ id: string; name: string; plan: string; subscription_status: string; created_at: string; stripe_customer_id: string | null }>(
@@ -704,7 +736,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     if (!session) return;
     const org = await orgBilling(session.orgId);
     const used = (await scoped<{ lines: string }>(session.orgId, 'SELECT count(*)::text AS lines FROM projects WHERE org_id = $1 AND archived = false')).rows[0];
-    const members = (await db.query<{ count: string }>('SELECT count(*)::text AS count FROM users WHERE org_id = $1', [session.orgId])).rows[0];
+    const members = (await db.query<{ count: string }>('SELECT count(*)::text AS count FROM memberships WHERE org_id = $1 AND disabled_at IS NULL', [session.orgId])).rows[0];
     const plan = org?.plan ?? 'trial';
     const status = org?.subscription_status ?? 'trialing';
     const trialEnd = org ? trialEndsAt(org.created_at, trialDays) : null;
@@ -778,8 +810,12 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       return reply.code(400).send({ error: 'signature_invalid' });
     }
 
-    let event: { type?: string; data?: { object?: Record<string, unknown> } };
+    let event: { id?: string; type?: string; data?: { object?: Record<string, unknown> } };
     try { event = JSON.parse(raw.toString('utf8')); } catch { return reply.code(400).send({ error: 'bad_json' }); }
+    if (typeof event.id === 'string' && event.id) {
+      const recorded = await db.query<{ id: string }>('INSERT INTO stripe_events (id, event_type) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING RETURNING id', [event.id, event.type ?? 'unknown']);
+      if (!recorded.rows.length) return { received: true, duplicate: true };
+    }
     const object = (event.data?.object ?? {}) as Record<string, unknown>;
     const customer = typeof object.customer === 'string' ? object.customer : null;
     const metadata = (object.metadata ?? {}) as Record<string, string>;
@@ -817,7 +853,14 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     }
   });
 
-  app.get('/api/health', async () => ({ ok: true, database: process.env.DATABASE_URL ? 'postgres' : 'pglite' }));
+  app.get('/api/health', async (_request, reply) => {
+    try {
+      await db.query('SELECT 1');
+      return { ok: true, database: process.env.DATABASE_URL ? 'postgres' : 'pglite' };
+    } catch {
+      return reply.code(503).send({ ok: false, database: 'unreachable' });
+    }
+  });
 
   // One container can serve the built site next to the API. Off in tests.
   const siteDir = options.siteDir ?? process.env.SITE_DIR;

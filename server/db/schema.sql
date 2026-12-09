@@ -130,3 +130,9 @@ CREATE TABLE IF NOT EXISTS project_shares (
   UNIQUE (project_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS project_shares_user_idx ON project_shares (user_id);
+
+CREATE TABLE IF NOT EXISTS stripe_events (
+  id text PRIMARY KEY,
+  event_type text NOT NULL,
+  received_at timestamptz NOT NULL DEFAULT now()
+);
