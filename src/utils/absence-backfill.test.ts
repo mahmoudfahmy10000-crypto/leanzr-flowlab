@@ -138,3 +138,48 @@ test('on a recorded crew the absence is covered, so the line does not drop to ze
   assert.ok(workerFactor(roster, roster.workers[0], 's1') === 1);
   assert.deepEqual(Object.keys(rosterPeople(roster, roster.stationWorkers)).sort(), ['s1', 's2']);
 });
+
+test('a worker from the same department is pulled before one from another department', () => {
+  const stations = [
+    station('s1', 'ST-01', 1, { department: 'تجميع' }),
+    station('s2', 'ST-02', 1, { department: 'تجميع' }),
+    station('s3', 'ST-03', 1, { department: 'لحام' }),
+  ];
+  const roster: CrewRoster = {
+    levels,
+    workers: [
+      { id: 'w1', stationLevels: { s1: 'std' }, department: 'تجميع' },
+      { id: 'w2', stationLevels: { s2: 'std', s1: 'std' }, department: 'تجميع' },
+      { id: 'w5', stationLevels: { s2: 'std' }, department: 'تجميع' },
+      { id: 'w3', stationLevels: { s3: 'std', s1: 'std' }, department: 'لحام' },
+      { id: 'w4', stationLevels: { s3: 'std' }, department: 'لحام' },
+    ],
+    stationWorkers: { s1: ['w1'], s2: ['w2', 'w5'], s3: ['w3', 'w4'] },
+  };
+  const tasks = [task('1', 'OP-010', 's1'), task('2', 'OP-020', 's2'), task('3', 'OP-030', 's3')];
+  const plan = coverAbsence({ stations, tasks, roster, shares: [] }, ['w1']);
+  assert.equal(plan.backfills.length, 1);
+  // Both w2 and w3 are qualified at ST-01; w2 is in the same department, so w2 goes even though
+  // w3 could have been the cheaper donor.
+  assert.equal(plan.backfills[0].workerId, 'w2');
+  assert.equal(plan.backfills[0].sameDepartment, true);
+});
+
+test('with no department recorded nothing is treated as a match, and the donor is still chosen', () => {
+  const stations = [station('s1', 'ST-01'), station('s2', 'ST-02'), station('s3', 'ST-03')];
+  const roster: CrewRoster = {
+    levels,
+    workers: [
+      { id: 'w1', stationLevels: { s1: 'std' } },
+      { id: 'w2', stationLevels: { s2: 'std', s1: 'std' } },
+      { id: 'w5', stationLevels: { s2: 'std' } },
+      { id: 'w3', stationLevels: { s3: 'std', s1: 'std' } },
+      { id: 'w4', stationLevels: { s3: 'std' } },
+    ],
+    stationWorkers: { s1: ['w1'], s2: ['w2', 'w5'], s3: ['w3', 'w4'] },
+  };
+  const tasks = [task('1', 'OP-010', 's1'), task('2', 'OP-020', 's2'), task('3', 'OP-030', 's3')];
+  const plan = coverAbsence({ stations, tasks, roster, shares: [] }, ['w1']);
+  assert.equal(plan.backfills.length, 1);
+  assert.equal(plan.backfills[0].sameDepartment, null);
+});

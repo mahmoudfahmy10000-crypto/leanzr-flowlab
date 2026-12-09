@@ -3,14 +3,14 @@ import type { Task, Workstation, TaskCategory, ErgonomicRating, ProductModel } f
 import { validateLineModel, validateProject } from './project-validation.ts';
 import { readXlsx, type ReadCell } from './xlsx-read.ts';
 
-const CSV_HEADERS = ['Code', 'Name', 'Duration_s', 'Category', 'Station_Code', 'Predecessors', 'Ergonomics', 'Description', 'Required_Skills', 'Tools_And_Fixtures', 'Kind', 'Fixed', 'Zone', 'Apart_From', 'Models'];
+const CSV_HEADERS = ['Code', 'Name', 'Duration_s', 'Category', 'Station_Code', 'Predecessors', 'Ergonomics', 'Description', 'Required_Skills', 'Tools_And_Fixtures', 'Kind', 'Fixed', 'Zone', 'Apart_From', 'Models', 'Station_Department'];
 
 /** A blank template an engineer can fill in Excel and import back. */
 export function taskImportTemplate(): string {
   const header = CSV_HEADERS.join(',');
   const rows = [
-    ['OP-010', 'قص الخامة', '42', 'VA', 'ST-01', '', 'low', '', '', '', 'manual', 'no', '', '', ''],
-    ['OP-020', 'لحام النقاط', '55', 'VA', 'ST-02', 'OP-010', 'low', '', '["welding"]', '["fixture-1"]', 'machine', 'yes', 'WELD', '', ''],
+    ['OP-010', 'قص الخامة', '42', 'VA', 'ST-01', '', 'low', '', '', '', 'manual', 'no', '', '', '', ''],
+    ['OP-020', 'لحام النقاط', '55', 'VA', 'ST-02', 'OP-010', 'low', '', '["welding"]', '["fixture-1"]', 'machine', 'yes', 'WELD', '', '', ''],
   ];
   return [header, ...rows.map((row) => row.map(escapeCSV).join(','))].join('\r\n');
 }
@@ -23,6 +23,7 @@ const escapeCSV = (value: string | number | undefined): string => {
 export function exportTasksToCSV(tasks: Task[], stations: Workstation[], models: ProductModel[] = []): string {
   const stationMap = new Map(stations.map(station => [station.id, station.code]));
   const modelName = new Map(models.map(model => [model.id, model.name]));
+  const stationDepartment = new Map(stations.map(station => [station.id, (station.department ?? '').trim()]));
   const taskMap = new Map(tasks.map(task => [task.id, task.code]));
   const rows = tasks.map(task => [
     task.code,
@@ -40,6 +41,8 @@ export function exportTasksToCSV(tasks: Task[], stations: Workstation[], models:
     task.zoneId ?? '',
     (task.apartFrom ?? []).map(id => taskMap.get(id) ?? id).join(';'),
     (task.modelIds ?? []).map(id => modelName.get(id) ?? id).join(';'),
+    // The station's department travels with the sheet so the crew model survives the round trip.
+    task.assignedStationId ? (stationDepartment.get(task.assignedStationId) ?? '') : '',
   ].map(escapeCSV).join(','));
   return [CSV_HEADERS.join(','), ...rows].join('\r\n');
 }
@@ -111,7 +114,7 @@ function parseCSVRecords(text: string): { records: CSVRecord[]; errors: string[]
   return { records, errors: [] };
 }
 
-type CSVColumn = 'code' | 'name' | 'duration' | 'category' | 'station' | 'predecessors' | 'ergonomics' | 'description' | 'skills' | 'tools' | 'kind' | 'fixed' | 'zone' | 'apart' | 'models';
+type CSVColumn = 'code' | 'name' | 'duration' | 'category' | 'station' | 'predecessors' | 'ergonomics' | 'description' | 'skills' | 'tools' | 'kind' | 'fixed' | 'zone' | 'apart' | 'models' | 'station_department';
 const HEADER_FIELDS: Record<string, CSVColumn> = {
   code: 'code', name: 'name', duration_s: 'duration', duration: 'duration',
   category: 'category', station_code: 'station', station: 'station', predecessors: 'predecessors',
@@ -119,14 +122,15 @@ const HEADER_FIELDS: Record<string, CSVColumn> = {
   tools_and_fixtures: 'tools', tools: 'tools',
   kind: 'kind', fixed: 'fixed', zone: 'zone', apart_from: 'apart', apart: 'apart',
   models: 'models', model_ids: 'models', part_numbers: 'models',
+  station_department: 'station_department', department: 'station_department',
 };
 let importSequence = 0;
 const newTaskId = (): string => `imported-task-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${++importSequence}-${Math.random().toString(36).slice(2)}`}`;
 
-export function parseTasksCSV(csvText: string, existingStations: Workstation[], models: ProductModel[] = []): { tasks: Task[]; errors: string[] } {
+export function parseTasksCSV(csvText: string, existingStations: Workstation[], models: ProductModel[] = []): { tasks: Task[]; errors: string[]; stationDepartments: Record<string, string> } {
   const parsed = parseCSVRecords(csvText);
-  if (parsed.errors.length) return { tasks: [], errors: parsed.errors };
-  if (parsed.records.length < 2) return { tasks: [], errors: ['CSV file is empty or missing data rows.'] };
+  if (parsed.errors.length) return { tasks: [], errors: parsed.errors, stationDepartments: {} };
+  if (parsed.records.length < 2) return { tasks: [], errors: ['CSV file is empty or missing data rows.'], stationDepartments: {} };
 
   const errors: string[] = [];
   const columns = new Map<CSVColumn, number>();
@@ -142,9 +146,12 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
   }
   const stationIssues = validateLineModel(existingStations, []);
   errors.push(...stationIssues.map(issue => `${issue.path}: ${issue.message}`));
-  if (errors.length) return { tasks: [], errors };
+  if (errors.length) return { tasks: [], errors, stationDepartments: {} };
 
   const stationMap = new Map(existingStations.map(station => [station.code.trim().toUpperCase(), station.id]));
+  // A department written on the sheet belongs to the station, so it is collected once per station
+  // and handed back with the tasks instead of being written onto a task.
+  const stationDepartments: Record<string, string> = {};
   const codeMap = new Map<string, string>();
   const tasks: Task[] = [];
   const pendingPredecessors: { task: Task; text: string; line: number }[] = [];
@@ -222,6 +229,10 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
       errors.push(`Row ${line}: Models names part numbers, but this line has none recorded. Add the models or clear the column.`);
     }
     const apartText = get('apart').trim();
+    const departmentText = get('station_department').trim();
+    if (departmentText && assignedStationId && !stationDepartments[assignedStationId]) {
+      stationDepartments[assignedStationId] = departmentText;
+    }
     tasks.push(task);
     if (apartText) pendingApart.push({ task, text: apartText, line });
     codeMap.set(normalizedCode, task.id);
@@ -242,7 +253,7 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
     }
   }
   if (!errors.length) errors.push(...validateLineModel(existingStations, tasks).map(issue => `${issue.path}: ${issue.message}`));
-  return { tasks: errors.length ? [] : tasks, errors };
+  return { tasks: errors.length ? [] : tasks, errors, stationDepartments: errors.length ? {} : stationDepartments };
 }
 
 /**
@@ -264,16 +275,16 @@ function sheetToCSV(rows: ReadCell[][]): string {
  * same grid the CSV importer validates, and every problem comes back per row. A file that cannot
  * be read is refused with a sentence, not a stack trace.
  */
-export async function parseTasksWorkbook(bytes: Uint8Array, existingStations: Workstation[], models: ProductModel[] = []): Promise<{ tasks: Task[]; errors: string[] }> {
+export async function parseTasksWorkbook(bytes: Uint8Array, existingStations: Workstation[], models: ProductModel[] = []): Promise<{ tasks: Task[]; errors: string[]; stationDepartments: Record<string, string> }> {
   let sheets;
   try {
     sheets = await readXlsx(bytes);
   } catch {
-    return { tasks: [], errors: ['That file is not a readable Excel workbook. Save the sheet as .xlsx or .csv and try again.'] };
+    return { tasks: [], errors: ['That file is not a readable Excel workbook. Save the sheet as .xlsx or .csv and try again.'], stationDepartments: {} };
   }
   const sheet = sheets.find((candidate) => candidate.rows.length > 1) ?? sheets[0];
   if (!sheet || sheet.rows.length < 2) {
-    return { tasks: [], errors: [`The sheet "${sheet?.name ?? ''}" has no rows under its header.`] };
+    return { tasks: [], errors: [`The sheet "${sheet?.name ?? ''}" has no rows under its header.`], stationDepartments: {} };
   }
   return parseTasksCSV(sheetToCSV(sheet.rows), existingStations, models);
 }

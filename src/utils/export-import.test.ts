@@ -104,7 +104,7 @@ test('a routed step is exported as part numbers and imported back to the same ro
     { id: 't-2', code: 'OP-020', name: 'لحام', duration: 30, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'low' },
   ];
   const csv = exportTasksToCSV(tasks, stations, routeModels);
-  assert.match(csv.split('\r\n')[0], /Models$/, 'the header carries the routing column');
+  assert.match(csv.split('\r\n')[0], /Models,Station_Department$/, 'the header carries the routing and department columns');
   assert.match(csv, /موديل أ/, 'the route is written as a part number, not an id');
   const back = parseTasksCSV(csv, stations, routeModels);
   assert.deepEqual(back.errors, []);

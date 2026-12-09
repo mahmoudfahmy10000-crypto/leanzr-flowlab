@@ -87,7 +87,7 @@ export function crewRosterFor(project: FlowProject): CrewRoster | null {
   const stationWorkers = prepared.stationWorkers ?? {};
   if (!workers.length || !Object.keys(stationWorkers).length) return null;
   return {
-    workers: workers.map((worker) => ({ id: worker.id, name: worker.name, stationLevels: worker.stationLevels ?? {} })),
+    workers: workers.map((worker) => ({ id: worker.id, name: worker.name, department: worker.department, stationLevels: worker.stationLevels ?? {} })),
     stationWorkers,
     levels: (prepared.skillLevels ?? []).map((level) => ({ id: level.id, name: level.name, factor: level.factor })),
   };

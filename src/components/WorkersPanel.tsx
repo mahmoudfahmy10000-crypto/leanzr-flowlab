@@ -26,6 +26,12 @@ export function WorkersPanel({ project, readOnly, onChange }: {
       : worker));
   };
 
+  const setWorkerDepartment = (workerId: string, department: string) => {
+    updateWorkers(workers.map((worker) => (worker.id === workerId
+      ? { ...worker, department: department.trim() ? department : undefined }
+      : worker)));
+  };
+
   const addWorker = () => {
     const name = newWorker.trim();
     if (!name) return;
@@ -40,7 +46,7 @@ export function WorkersPanel({ project, readOnly, onChange }: {
     onChange({ ...project, workers: workers.filter((worker) => worker.id !== workerId), stationWorkers: next });
   };
 
-  const setStation = (stationId: string, patch: { labourMode?: 'fixed' | 'variable'; operatorCount?: number }) => {
+  const setStation = (stationId: string, patch: { labourMode?: 'fixed' | 'variable'; operatorCount?: number; department?: string }) => {
     onChange({
       ...project,
       stations: project.stations.map((station) => (station.id === stationId ? { ...station, ...patch } : station)),
@@ -146,6 +152,7 @@ export function WorkersPanel({ project, readOnly, onChange }: {
               <thead className="bg-slate-900/70 text-xs text-slate-400">
                 <tr>
                   <th className="px-3 py-2 text-start">{t('Worker')}</th>
+                  <th className="px-3 py-2 text-start">{t('Department')}</th>
                   {project.stations.map((station) => (
                     <th key={station.id} className="px-3 py-2 text-start">{station.code}</th>
                   ))}
@@ -161,6 +168,15 @@ export function WorkersPanel({ project, readOnly, onChange }: {
                         value={worker.name}
                         disabled={readOnly}
                         onChange={(event) => updateWorkers(workers.map((entry) => (entry.id === worker.id ? { ...entry, name: event.target.value } : entry)))}
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        className={inputClass}
+                        value={worker.department ?? ''}
+                        placeholder={t('Not recorded')}
+                        disabled={readOnly}
+                        onChange={(event) => setWorkerDepartment(worker.id, event.target.value)}
                       />
                     </td>
                     {project.stations.map((station) => (
@@ -216,6 +232,15 @@ export function WorkersPanel({ project, readOnly, onChange }: {
                     <option value="variable">{t('Variable')}</option>
                   </select>
                 </div>
+                <Field label={t('Department')}>
+                  <input
+                    className={inputClass}
+                    value={station.department ?? ''}
+                    placeholder={t('Not recorded')}
+                    disabled={readOnly}
+                    onChange={(event) => setStation(station.id, { department: event.target.value.trim() ? event.target.value : undefined })}
+                  />
+                </Field>
                 <Field label={(station.labourMode ?? 'fixed') === 'fixed' ? t('Headcount') : t('Maximum headcount')}>
                   <input
                     className={inputClass}

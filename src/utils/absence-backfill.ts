@@ -21,6 +21,8 @@ import type { MixShare } from './mix-balancing.ts';
 export interface RosterWorker {
   id: string;
   name?: string;
+  /** The worker's department. Empty means unknown, not a department of its own. */
+  department?: string;
   /** The level recorded for this worker at each station, by station id. */
   stationLevels?: Record<string, string | null>;
 }
@@ -43,6 +45,8 @@ export interface Backfill {
   fromCode: string | null;
   /** 'own_team' when the worker already belonged to the short station's team. */
   from: 'own_team' | 'other_station';
+  /** Whether the worker's department matches the station's. Null when either is not recorded. */
+  sameDepartment: boolean | null;
   /** What the donor station loses in seconds of station time, by the engine's rule. */
   donorCostSeconds: number | null;
 }
@@ -152,10 +156,21 @@ export function coverAbsence(
     // 1. A qualified worker who is on the line but not standing anywhere: own team first.
     const free = roster.workers.filter((worker) => !absent.has(worker.id) && !standsSomewhere(worker.id)
       && workerFactor(roster, worker, station.id) !== null);
+    // Own team first, then the same department, then anybody qualified. An empty department is
+    // unknown, so it is never a mismatch and never a recorded match either: it ranks level with
+    // the station's own team, which is the behaviour before departments existed.
+    const departmentOf = (value?: string) => (value ?? '').trim().toLocaleLowerCase();
+    const stationDepartment = departmentOf(station.department);
+    const departmentRank = (worker: RosterWorker) => {
+      const own = departmentOf(worker.department);
+      if (own && stationDepartment && own !== stationDepartment) return 2;
+      return 1;
+    };
     free.sort((a, b) => {
       const ownA = homeOf.get(a.id) === station.id ? 0 : 1;
       const ownB = homeOf.get(b.id) === station.id ? 0 : 1;
-      return ownA - ownB || (workerFactor(roster, a, station.id)! - workerFactor(roster, b, station.id)!) || a.id.localeCompare(b.id);
+      return ownA - ownB || departmentRank(a) - departmentRank(b)
+        || (workerFactor(roster, a, station.id)! - workerFactor(roster, b, station.id)!) || a.id.localeCompare(b.id);
     });
     if (free.length) {
       const worker = free[0];
@@ -165,6 +180,8 @@ export function coverAbsence(
         fromStationId: homeOf.get(worker.id) ?? null,
         fromCode: homeOf.get(worker.id) ? byId(stations, homeOf.get(worker.id)!)?.code ?? null : null,
         from: homeOf.get(worker.id) === station.id ? 'own_team' : 'other_station',
+        sameDepartment: departmentOf(worker.department) && stationDepartment
+          ? departmentOf(worker.department) === stationDepartment : null,
         donorCostSeconds: null,
       });
       continue;
@@ -191,7 +208,10 @@ export function coverAbsence(
         donors.push({ worker, from: donor, cost: Number.isFinite(cost) ? cost : Number.POSITIVE_INFINITY });
       }
     }
-    donors.sort((a, b) => a.cost - b.cost || a.from.code.localeCompare(b.from.code) || a.worker.id.localeCompare(b.worker.id));
+    // Same department before another department, then whichever donor loses the least.
+    const donorRank = (worker: RosterWorker) => departmentRank(worker) === 1 ? 0 : 1;
+    donors.sort((a, b) => donorRank(a.worker) - donorRank(b.worker)
+      || a.cost - b.cost || a.from.code.localeCompare(b.from.code) || a.worker.id.localeCompare(b.worker.id));
     if (donors.length) {
       const chosen = donors[0];
       standing[chosen.from.id] = standing[chosen.from.id].filter((id) => id !== chosen.worker.id);
@@ -199,6 +219,8 @@ export function coverAbsence(
       backfills.push({
         stationId: station.id, code: station.code, workerId: chosen.worker.id, workerName: chosen.worker.name ?? chosen.worker.id,
         fromStationId: chosen.from.id, fromCode: chosen.from.code, from: 'other_station',
+        sameDepartment: departmentOf(chosen.worker.department) && stationDepartment
+          ? departmentOf(chosen.worker.department) === stationDepartment : null,
         donorCostSeconds: Number.isFinite(chosen.cost) ? chosen.cost : null,
       });
       continue;

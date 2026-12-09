@@ -146,6 +146,8 @@ export interface Workstation {
   locked?: boolean;
   /** Product orientation at this station (e.g. upright before flip station, bottom after flip). */
   orientation?: ProductOrientation;
+  /** The department the station belongs to. Empty means unknown, not a department of its own. */
+  department?: string;
 }
 
 /** A skill level and the speed factor it applies to a stage's base time (1 = standard). */
@@ -160,6 +162,8 @@ export interface Worker {
   id: string;
   name: string;
   stationLevels: Record<string, string | null>;
+  /** The department the worker belongs to. Empty means unknown, not a department of its own. */
+  department?: string;
   notes?: string;
 }
 

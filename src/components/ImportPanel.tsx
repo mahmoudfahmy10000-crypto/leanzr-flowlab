@@ -14,6 +14,7 @@ export function ImportPanel({ project, readOnly, onApply }: {
   const fileInput = useRef<HTMLInputElement>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [parsed, setParsed] = useState<Task[] | null>(null);
+  const [stationDepartments, setStationDepartments] = useState<Record<string, string>>({});
   const [fileName, setFileName] = useState<string | null>(null);
 
   const read = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -28,12 +29,19 @@ export function ImportPanel({ project, readOnly, onApply }: {
       ? await parseTasksWorkbook(new Uint8Array(await file.arrayBuffer()), project.stations ?? [])
       : parseTasksCSV(await file.text(), project.stations ?? []);
     setErrors(result.errors);
+    setStationDepartments(result.stationDepartments ?? {});
     if (!result.errors.length) setParsed(result.tasks);
   };
 
   const apply = async () => {
     if (!parsed?.length) return;
-    const applied = await onApply({ ...project, tasks: [...project.tasks, ...parsed] }, t('Imported {count} tasks', { count: parsed.length }));
+    // A department on the sheet belongs to the station it names: it is applied with the import,
+    // and a station that already records one keeps it.
+    const stations = project.stations.map((station) => {
+      const recorded = stationDepartments[station.id];
+      return recorded && !(station.department ?? '').trim() ? { ...station, department: recorded } : station;
+    });
+    const applied = await onApply({ ...project, stations, tasks: [...project.tasks, ...parsed] }, t('Imported {count} tasks', { count: parsed.length }));
     // A refused save keeps the preview on screen: the row that clashes must stay visible.
     if (!applied) {
       setErrors([t('The line refused this import. The reason is shown at the top of the screen; nothing was changed.')]);
@@ -41,6 +49,7 @@ export function ImportPanel({ project, readOnly, onApply }: {
     }
     setParsed(null);
     setErrors([]);
+    setStationDepartments({});
     setFileName(null);
   };
 
@@ -49,7 +58,7 @@ export function ImportPanel({ project, readOnly, onApply }: {
       <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
         <h2 className="text-sm font-semibold">{t('Import tasks from Excel or CSV')}</h2>
         <p className="mt-1 text-xs text-slate-400">
-          {t('Columns: Code, Name, Duration_s, Category, Station_Code, Predecessors, Ergonomics, Description, Required_Skills, Tools_And_Fixtures, Kind, Fixed, Zone, Apart_From. Import the sheet as .xlsx or save it as CSV; either way every wrong row is named before anything is imported.')}
+          {t('Columns: Code, Name, Duration_s, Category, Station_Code, Predecessors, Ergonomics, Description, Required_Skills, Tools_And_Fixtures, Kind, Fixed, Zone, Apart_From, Models, Station_Department. Import the sheet as .xlsx or save it as CSV; either way every wrong row is named before anything is imported.')}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" className={buttonClass} onClick={() => downloadFile(taskImportTemplate(), 'leanzr-tasks-template.csv', 'text/csv;charset=utf-8')}>
