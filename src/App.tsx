@@ -19,6 +19,7 @@ import { BoardPage } from './pages/BoardPage.tsx';
 import { LadderPage } from './pages/LadderPage.tsx';
 import { ChangeoverPage } from './pages/ChangeoverPage.tsx';
 import { SopPage } from './pages/SopPage.tsx';
+import { LossPage } from './pages/LossPage.tsx';
 import { StudyPage } from './pages/StudyPage.tsx';
 import { ReportPage } from './pages/ReportPage.tsx';
 import { Spinner } from './components/Shell.tsx';
@@ -116,6 +117,9 @@ function AppInner() {
     }
     if (section === 'changeover') {
       return <ChangeoverPage projectId={id} onSignOut={signOut} />;
+    }
+    if (section === 'loss') {
+      return <LossPage projectId={id} onSignOut={signOut} />;
     }
     if (section === 'sop') {
       return <SopPage projectId={id} studyId={third} onBack={() => navigate(`/p/${id}/study${third ? `/${third}` : ''}`)} />;

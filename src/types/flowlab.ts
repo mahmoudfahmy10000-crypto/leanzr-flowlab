@@ -75,6 +75,8 @@ export interface Worker {
 
 export interface CostingSettings {
   labourRatePerHour: number;
+  /** What one piece sells for. Absent or zero means unknown, and no money is claimed. */
+  pricePerUnit?: number;
   overheadPercent: number;
   materialPerUnit: number;
   paidHoursPerShift: number;
@@ -196,4 +198,25 @@ export interface FlowProject {
   costing?: CostingSettings;
   /** Pieces the supervisor recorded off the line, per shift date, by hour index. */
   hourlyActuals?: Record<string, number[]>;
+  /** One line per day the morning plan was recorded, keyed by the factory day. */
+  lossLog?: Record<string, LossDay>;
+}
+
+/** What one day cost: recorded when the morning plan is confirmed, kept for the monthly report. */
+export interface LossDay {
+  date: string;
+  absentNames: string[];
+  plannedUnits: number | null;
+  actualUnits: number | null;
+  lostUnits: number | null;
+  /** What the line would have made if the absentees' stages were simply left unmanned. */
+  unmannedUnits: number | null;
+  /** Pieces the rebalancing recovered: actual minus unmanned. */
+  savedUnits: number | null;
+  overtimeMinutes: number | null;
+  worstStationCode: string | null;
+  /** The rates at the time, so a later change does not rewrite history. */
+  labourRatePerHour: number;
+  pricePerUnit: number;
+  materialPerUnit: number;
 }

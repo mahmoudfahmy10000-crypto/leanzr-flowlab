@@ -56,6 +56,11 @@ export function MoneyPanel({ project, readOnly, onChange }: {
             value={costing.overheadPercent}
             onChange={(event) => setCosting({ overheadPercent: Number(event.target.value) || 0 })} />
         </Field>
+        <Field label={t('Selling price per piece')} hint={`${currencyLabel(costing.currency, locale)} ${t('what one piece sells for')}`}>
+          <input className={inputClass} type="number" min="0" step="0.5" disabled={readOnly}
+            value={costing.pricePerUnit ?? 0}
+            onChange={(event) => setCosting({ pricePerUnit: Number(event.target.value) || 0 })} />
+        </Field>
         <Field label={t('Material')} hint={`${currencyLabel(costing.currency, locale)} ${t('per unit')}`}>
           <input className={inputClass} type="number" min="0" step="0.5" disabled={readOnly}
             value={costing.materialPerUnit}

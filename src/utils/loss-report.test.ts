@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { FlowProject, LossDay } from '../types/flowlab.ts';
+import { sampleProjects } from './sample-projects.ts';
+import { withDefaults } from './project-defaults.ts';
+import { dayKey, monthlyLoss, snapshotDay } from './loss-report.ts';
+
+const day = (over: Partial<LossDay>): LossDay => ({
+  date: '2026-12-01', absentNames: [], plannedUnits: 300, actualUnits: 300, lostUnits: 0,
+  unmannedUnits: 300, savedUnits: 0, overtimeMinutes: 0, worstStationCode: null,
+  labourRatePerHour: 60, pricePerUnit: 100, materialPerUnit: 40,
+  ...over,
+});
+
+const project = (log: LossDay[]): FlowProject => {
+  const base = withDefaults(sampleProjects[0]);
+  return {
+    ...base,
+    costing: { ...base.costing, labourRatePerHour: 60, materialPerUnit: 40, pricePerUnit: 100 },
+    lossLog: Object.fromEntries(log.map((entry) => [entry.date, entry])),
+  };
+};
+
+const log: LossDay[] = [
+  day({ date: '2026-12-01', lostUnits: 100, savedUnits: 40, overtimeMinutes: 30, worstStationCode: 'ST-04' }),
+  day({ date: '2026-12-02', lostUnits: 50, savedUnits: 0, overtimeMinutes: 0, worstStationCode: 'ST-04' }),
+  day({ date: '2026-12-03', lostUnits: 25, savedUnits: 10, pricePerUnit: 0, worstStationCode: 'ST-02' }),
+  day({ date: '2026-11-30', lostUnits: 999, savedUnits: 0 }),
+];
+
+test('a month adds up the days that belong to it and nothing else', () => {
+  const report = monthlyLoss(project(log), '2026-12');
+  assert.equal(report.recordedDays, 3);
+  assert.equal(report.lostUnits, 175);
+  assert.equal(report.savedUnits, 50);
+  assert.equal(report.overtimeMinutes, 30);
+});
+
+test('money is contribution lost, and only the days with a price are counted', () => {
+  const report = monthlyLoss(project(log), '2026-12');
+  assert.equal(report.lostMoney, (100 + 50) * 60, 'the day with no price contributes pieces but no pounds');
+  assert.equal(report.savedMoney, 40 * 60);
+  assert.equal(report.overtimeMoney, 30, 'half an hour at sixty an hour');
+});
+
+test('a month with no price recorded claims no money at all', () => {
+  const unpriced = log.map((entry) => ({ ...entry, pricePerUnit: 0 }));
+  const report = monthlyLoss(project(unpriced), '2026-12');
+  assert.equal(report.lostMoney, null);
+  assert.equal(report.savedMoney, null);
+  assert.equal(report.lostUnits, 175, 'the pieces are still counted');
+});
+
+test('the station that cost the most is named, by pieces', () => {
+  const report = monthlyLoss(project(log), '2026-12');
+  assert.deepEqual(report.worstStation, { code: 'ST-04', lostUnits: 150 });
+});
+
+test('a day is recorded with the engine the morning screen uses', () => {
+  const base = withDefaults(sampleProjects[0]);
+  const withPeople: FlowProject = {
+    ...base,
+    costing: { ...base.costing, labourRatePerHour: 60, materialPerUnit: 40, pricePerUnit: 100 },
+    skillLevels: [
+      { id: 'beginner', name: 'مبتدئ', factor: 1.3 },
+      { id: 'intermediate', name: 'متوسط', factor: 1 },
+    ],
+    workers: [
+      { id: 'w1', name: 'أحمد', stationLevels: { 'st-1': 'intermediate', 'st-2': 'intermediate' } },
+      { id: 'w2', name: 'سيد', stationLevels: { 'st-1': 'intermediate' } },
+    ],
+    stationWorkers: { 'st-1': ['w1', 'w2'], 'st-2': ['w1'] },
+  };
+  const today = new Date(2026, 11, 9);
+  const full = snapshotDay(withPeople, [], today);
+  assert.equal(full.date, '2026-12-09');
+  assert.equal(dayKey(today), full.date);
+  assert.equal(full.absentNames.length, 0);
+  assert.ok(full.plannedUnits !== null && full.plannedUnits > 0);
+
+  const short = snapshotDay(withPeople, ['w2'], today);
+  assert.deepEqual(short.absentNames, ['سيد']);
+  assert.ok(short.actualUnits !== null);
+  assert.ok(short.lostUnits !== null && short.lostUnits >= 0);
+  assert.equal(short.pricePerUnit, 100, 'the rates at the time travel with the day');
+});
