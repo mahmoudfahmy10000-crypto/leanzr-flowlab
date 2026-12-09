@@ -95,6 +95,7 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
             <LanguageToggle />
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/board`)}>{t('Line board')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/skills`)}>{t('Skill matrix')}</button>
+            <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/ladder`)}>{t('Headcount ladder')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate('/projects')}>{t('All lines')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/studio`)}>{t('Open project')}</button>
             <button type="button" className={ghostButtonClass} onClick={onSignOut}>{t('Sign out')}</button>
