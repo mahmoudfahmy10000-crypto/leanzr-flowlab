@@ -8,7 +8,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { useProject } from '../hooks/useProject.ts';
-import { useI18n } from '../i18n/index.tsx';
+import { currencyLabel, useI18n } from '../i18n/index.tsx';
 import { Banner, LanguageToggle, Spinner, buttonClass, ghostButtonClass } from '../components/Shell.tsx';
 import { dayKey, deviationOf, logKey, monthOf, monthlyLoss, snapshotDay } from '../utils/loss-report.ts';
 import { navigate } from '../router.ts';
@@ -135,10 +135,10 @@ export function LossPage({ projectId, onSignOut }: { projectId: string; onSignOu
           <p className={`text-xs ${report.priceIsDefault ? 'text-amber-300' : 'text-slate-400'}`}>
             {report.priceIsDefault
               ? t('The money below uses a default assumption of {price} {currency} a piece, not a price you gave. Type your own above and the pounds become yours.', {
-                price: formatNumber(price, 0), currency: report.currency,
+                price: formatNumber(price, 0), currency: currencyLabel(report.currency, locale),
               })
               : t('The money below uses {price} {currency} a piece, the price you recorded.', {
-                price: formatNumber(price, 0), currency: report.currency,
+                price: formatNumber(price, 0), currency: currencyLabel(report.currency, locale),
               })}
           </p>
         </section>

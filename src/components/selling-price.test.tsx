@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { FlowProject, LossDay, OperatingParameters, Task, Workstation } from '../types/flowlab.ts';
+import type { CostingSettings, FlowProject, LossDay, OperatingParameters, Task, Workstation } from '../types/flowlab.ts';
 import { I18nProvider } from '../i18n/index.tsx';
 import { MoneyPanel } from './MoneyPanel.tsx';
 import { emptyProject } from '../utils/project-defaults.ts';
@@ -24,11 +24,14 @@ const tasks: Task[] = [{
   predecessors: [], assignedStationId: 's1', ergonomics: 'low',
 }];
 
-const project = (costing: Partial<FlowProject['costing']>): FlowProject => ({
-  ...emptyProject('p1', 'Assumption fixture'),
-  operatingParams: params, stations, tasks,
-  costing: { ...emptyProject('p1', 'x').costing!, ...costing } as FlowProject['costing'],
-});
+const project = (costing: Partial<CostingSettings>): FlowProject => {
+  const base = emptyProject('Assumption fixture');
+  return {
+    ...base,
+    operatingParams: params, stations, tasks,
+    costing: { ...(base.costing as CostingSettings), ...costing } as CostingSettings,
+  };
+};
 
 const renderMoney = (fixture: FlowProject, locale: 'ar' | 'en') => renderToStaticMarkup(
   React.createElement(I18nProvider, {
@@ -41,24 +44,26 @@ test('the seeded price is labelled as an assumption in Arabic, with the number i
   const html = renderMoney(project({ pricePerUnit: 50, priceIsDefault: true }), 'ar');
   assert.match(html, /افتراض مبدئي/, 'the assumption is named');
   assert.match(html, /٥٠/, 'the assumed figure is shown in Arabic digits');
+  assert.match(html, /سعر مفترض، مش سعر متسجل/, 'and the field itself is marked as assumed');
 });
 
 test('a price the plant typed carries no assumption label', () => {
   const html = renderMoney(project({ pricePerUnit: 62, priceIsDefault: false }), 'ar');
   assert.doesNotMatch(html, /افتراض مبدئي/);
+  assert.doesNotMatch(html, /سعر مفترض/);
   assert.match(html, /value="62"/, 'the field carries the price the plant typed');
   assert.match(html, /سعر بيع القطعة الواحدة/, 'the plain hint returns');
 });
 
 test('the loss report keeps the assumption flag until the price is edited', () => {
   const day: LossDay = {
-    date: '2026-12-09', shiftId: 'morning', plannedUnits: 200, madeUnits: 190,
-    plannedPeople: 2, presentPeople: 2, absentPeople: 0, absentNames: [], overtimeMinutes: 0,
-    labourRatePerHour: 60, pricePerUnit: 0,
+    date: '2026-12-09', shiftId: 'morning', absentNames: [], plannedUnits: 200, actualUnits: 200,
+    madeUnits: 190, lostUnits: 10, unmannedUnits: 200, savedUnits: 0, overtimeMinutes: 0,
+    worstStationCode: null, labourRatePerHour: 60, pricePerUnit: 0, materialPerUnit: 12,
   };
-  const seeded = monthlyLoss({ ...project({ pricePerUnit: 50, priceIsDefault: true }), lossLog: [day] }, '2026-12');
+  const seeded = monthlyLoss({ ...project({ pricePerUnit: 50, priceIsDefault: true }), lossLog: { '2026-12-09#morning': day } }, '2026-12');
   assert.equal(seeded.priceIsDefault, true, 'an untouched default is still an assumption');
-  const owned = monthlyLoss({ ...project({ pricePerUnit: 62, priceIsDefault: false }), lossLog: [day] }, '2026-12');
+  const owned = monthlyLoss({ ...project({ pricePerUnit: 62, priceIsDefault: false }), lossLog: { '2026-12-09#morning': day } }, '2026-12');
   assert.equal(owned.priceIsDefault, false);
   assert.equal(owned.pricePerUnit, 62);
 });

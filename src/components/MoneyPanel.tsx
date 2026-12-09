@@ -68,6 +68,11 @@ export function MoneyPanel({ project, readOnly, onChange }: {
           <input className={inputClass} type="number" min="0" step="0.5" disabled={readOnly}
             value={costing.pricePerUnit ?? 0}
             onChange={(event) => setCosting({ pricePerUnit: Number(event.target.value) || 0, priceIsDefault: false })} />
+          {costing.priceIsDefault && (
+            <span className="mt-1 block rounded-lg border border-amber-600/50 bg-amber-950/40 px-2 py-1 text-xs text-amber-200" role="status">
+              {t('Assumed price, not a recorded one')}
+            </span>
+          )}
         </Field>
         <Field label={t('Material')} hint={`${currencyLabel(costing.currency, locale)} ${t('per unit')}`}>
           <input className={inputClass} type="number" min="0" step="0.5" disabled={readOnly}

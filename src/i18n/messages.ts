@@ -859,6 +859,7 @@ export const ar: Record<string, string> = {
   'Selling price per piece': 'سعر بيع القطعة',
   'what one piece sells for': 'سعر بيع القطعة الواحدة',
   'Price per piece': 'سعر القطعة',
+  'Assumed price, not a recorded one': 'سعر مفترض، مش سعر متسجل',
   'Save the price': 'احفظ السعر',
   'Selling price saved': 'سعر البيع اتحفظ',
   'That price was not saved to the server. It stays on this screen only.': 'السعر ده ماتحفظش على السيرفر. هيفضل على الشاشة دي بس.',
