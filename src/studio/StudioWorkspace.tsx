@@ -258,7 +258,12 @@ export function StudioWorkspace({
         )}
 
         {tab === 'changeover' && (
-          <ChangeoverPanel project={project} taktSeconds={metrics.taktTimeSeconds} />
+          <ChangeoverPanel
+            project={project}
+            taktSeconds={metrics.taktTimeSeconds}
+            readOnly={readOnly}
+            onChange={(next, note) => { void commit(next, note); }}
+          />
         )}
 
         {tab === 'import' && (

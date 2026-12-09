@@ -260,6 +260,29 @@ export interface Scenario {
   operatingParams: OperatingParameters;
 }
 
+/** What one station does during a changeover: the pause it takes, and the prep done before the flag arrives. */
+export interface ChangeoverSmedStation {
+  stationId: string;
+  internalSetupSec: number;
+  externalSetupSec: number;
+  fixtureNote?: string;
+}
+
+/**
+ * The changeover this line was set up for: which model it runs now, which one it switches to,
+ * how many people stand on each side, when the break falls, and which stations are quick-swap.
+ * Saved with the project so it comes back when the line is reopened.
+ */
+export interface ChangeoverSettings {
+  fromModelName: string;
+  toModelName: string;
+  fromOperators: number;
+  toOperators: number;
+  breakStartsAtMinute: number;
+  pitCrewLeadStations: number;
+  smedStations: ChangeoverSmedStation[];
+}
+
 export interface FlowProject {
   id: string;
   name: string;
@@ -290,6 +313,8 @@ export interface FlowProject {
   workBlocks?: WorkBlock[];
   /** Optional precedence/timing edges between work blocks. */
   blockEdges?: BlockEdge[];
+  /** The changeover scenario saved with this line. Absent on projects saved before it existed. */
+  changeover?: ChangeoverSettings;
 }
 
 /** What one day cost: recorded when the morning plan is confirmed, kept for the monthly report. */

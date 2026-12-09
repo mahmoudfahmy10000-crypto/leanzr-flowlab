@@ -3,57 +3,57 @@
  * Interactive simulator for switching between models (e.g. Top Load 40 ops -> Front Load 50 or 20 ops)
  * without tearing down the assembly line.
  */
-import React, { useMemo, useState } from 'react';
-import type { FlowProject } from '../types/flowlab.ts';
-import { buildChangeoverPlan, type SmedStationConfig } from '../utils/changeover-engine.ts';
+import React, { useMemo } from 'react';
+import type { ChangeoverSettings, ChangeoverSmedStation, FlowProject } from '../types/flowlab.ts';
+import { buildChangeoverPlan } from '../utils/changeover-engine.ts';
+import { defaultChangeover, pruneChangeover } from '../utils/changeover-settings.ts';
 import { Banner, Field, inputClass } from './Shell.tsx';
 import { useI18n } from '../i18n/index.tsx';
 
 export function ChangeoverPanel({
   project,
   taktSeconds,
+  readOnly = false,
+  onChange,
 }: {
   project: FlowProject;
   taktSeconds: number;
+  readOnly?: boolean;
+  onChange: (next: FlowProject, note?: string) => void;
 }) {
   const { formatNumber } = useI18n();
-  const currentTotalOps = useMemo(
-    () => Math.max(1, project.stations.reduce((sum, st) => sum + Math.max(1, st.operatorCount || 1), 0)),
-    [project.stations],
+  // The settings live on the project, so they come back when the line is reopened. A project
+  // saved before this field existed falls back to what its own stations imply, and nothing is
+  // written until the engineer touches something.
+  const settings = project.changeover ?? defaultChangeover(project);
+  const { fromModelName, toModelName, fromOperators, toOperators, breakStartsAtMinute, pitCrewLeadStations } = settings;
+
+  const patch = (next: Partial<ChangeoverSettings>) => {
+    if (readOnly) return;
+    onChange({ ...project, changeover: pruneChangeover({ ...settings, ...next }, project) }, 'Changeover settings');
+  };
+
+  const smedMap = useMemo(
+    () => Object.fromEntries(settings.smedStations.map((entry) => [entry.stationId, entry])) as Record<string, ChangeoverSmedStation>,
+    [settings.smedStations],
   );
 
-  const [fromModelName, setFromModelName] = useState(project.models?.[0]?.name ?? 'Top Load (الموديل الحالي)');
-  const [toModelName, setToModelName] = useState(project.models?.[1]?.name ?? 'Front Load (الموديل الجديد)');
-  const [fromOperators, setFromOperators] = useState<number>(currentTotalOps);
-  const [toOperators, setToOperators] = useState<number>(Math.max(1, Math.round(currentTotalOps * 0.5)));
-  const [breakStartsAtMinute, setBreakStartsAtMinute] = useState<number>(180);
-  const [pitCrewLeadStations, setPitCrewLeadStations] = useState<number>(3);
-  const [smedMap, setSmedMap] = useState<Record<string, SmedStationConfig>>(() => {
-    const init: Record<string, SmedStationConfig> = {};
-    // Pre-mark fixed/pinned stations as likely SMED fixture-swap points by default.
-    const pinnedIds = new Set((project.workBlocks ?? []).filter((b) => b.mode === 'pinned' && b.fixedStationId).map((b) => b.fixedStationId!));
-    for (const st of project.stations) {
-      if (st.fixed || st.locked || pinnedIds.has(st.id)) {
-        init[st.id] = { stationId: st.id, internalSetupSec: 180, externalSetupSec: 300, fixtureNote: 'تبديل فيكتشر / عدة مثبتة' };
-      }
-    }
-    return init;
-  });
-
   const toggleSmed = (stationId: string) => {
-    setSmedMap((prev) => {
-      const next = { ...prev };
-      if (next[stationId]) delete next[stationId];
-      else next[stationId] = { stationId, internalSetupSec: 120, externalSetupSec: 240, fixtureNote: 'تبديل عدة/خامات' };
-      return next;
+    const exists = settings.smedStations.some((entry) => entry.stationId === stationId);
+    patch({
+      smedStations: exists
+        ? settings.smedStations.filter((entry) => entry.stationId !== stationId)
+        : [...settings.smedStations, { stationId, internalSetupSec: 120, externalSetupSec: 240, fixtureNote: 'تبديل عدة/خامات' }],
     });
   };
 
-  const patchSmed = (stationId: string, patch: Partial<SmedStationConfig>) => {
-    setSmedMap((prev) => ({
-      ...prev,
-      [stationId]: { ...(prev[stationId] ?? { stationId, internalSetupSec: 120, externalSetupSec: 240 }), ...patch },
-    }));
+  const patchSmed = (stationId: string, next: Partial<ChangeoverSmedStation>) => {
+    const exists = settings.smedStations.some((entry) => entry.stationId === stationId);
+    patch({
+      smedStations: exists
+        ? settings.smedStations.map((entry) => (entry.stationId === stationId ? { ...entry, ...next } : entry))
+        : [...settings.smedStations, { stationId, internalSetupSec: 120, externalSetupSec: 240, ...next }],
+    });
   };
 
   const plan = useMemo(
@@ -64,12 +64,12 @@ export function ChangeoverPanel({
       taktSeconds,
       fromOperators,
       toOperators,
-      smedStations: Object.values(smedMap),
+      smedStations: settings.smedStations,
       breakStartsAtMinute,
       unitValue: project.costing?.pricePerUnit,
       pitCrewLeadStations,
     }),
-    [fromModelName, toModelName, project.stations, taktSeconds, fromOperators, toOperators, smedMap, breakStartsAtMinute, project.costing?.pricePerUnit, pitCrewLeadStations],
+    [fromModelName, toModelName, project.stations, taktSeconds, fromOperators, toOperators, settings.smedStations, breakStartsAtMinute, project.costing?.pricePerUnit, pitCrewLeadStations],
   );
 
   const currency = project.costing?.currency ?? 'EGP';
@@ -86,22 +86,22 @@ export function ChangeoverPanel({
 
         <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6 text-xs">
           <Field label="الموديل الحالي (من)">
-            <input className={inputClass} value={fromModelName} onChange={(e) => setFromModelName(e.target.value)} />
+            <input className={inputClass} value={fromModelName} disabled={readOnly} onChange={(e) => patch({ fromModelName: e.target.value })} />
           </Field>
           <Field label="الموديل الجديد (إلى)">
-            <input className={inputClass} value={toModelName} onChange={(e) => setToModelName(e.target.value)} />
+            <input className={inputClass} value={toModelName} disabled={readOnly} onChange={(e) => patch({ toModelName: e.target.value })} />
           </Field>
           <Field label="عدد العمال الحالي">
-            <input type="number" min={1} className={inputClass} value={fromOperators} onChange={(e) => setFromOperators(Math.max(1, Number(e.target.value) || 1))} />
+            <input type="number" min={1} className={inputClass} value={fromOperators} disabled={readOnly} onChange={(e) => patch({ fromOperators: Math.max(1, Number(e.target.value) || 1) })} />
           </Field>
           <Field label="عدد العمال المطلوب">
-            <input type="number" min={1} className={inputClass} value={toOperators} onChange={(e) => setToOperators(Math.max(1, Number(e.target.value) || 1))} />
+            <input type="number" min={1} className={inputClass} value={toOperators} disabled={readOnly} onChange={(e) => patch({ toOperators: Math.max(1, Number(e.target.value) || 1) })} />
           </Field>
           <Field label="موعد البريك (دقيقة من الوردية)">
-            <input type="number" min={10} className={inputClass} value={breakStartsAtMinute} onChange={(e) => setBreakStartsAtMinute(Math.max(10, Number(e.target.value) || 180))} />
+            <input type="number" min={10} className={inputClass} value={breakStartsAtMinute} disabled={readOnly} onChange={(e) => patch({ breakStartsAtMinute: Math.max(10, Number(e.target.value) || 180) })} />
           </Field>
           <Field label="تقدّم فريق التحضير (محطات)">
-            <input type="number" min={1} max={10} className={inputClass} value={pitCrewLeadStations} onChange={(e) => setPitCrewLeadStations(Math.max(1, Number(e.target.value) || 3))} />
+            <input type="number" min={1} max={10} className={inputClass} value={pitCrewLeadStations} disabled={readOnly} onChange={(e) => patch({ pitCrewLeadStations: Math.max(1, Number(e.target.value) || 3) })} />
           </Field>
         </div>
 
@@ -162,7 +162,7 @@ export function ChangeoverPanel({
               <div key={st.id} className={`rounded-lg border p-2.5 space-y-2 ${smed ? 'border-amber-500/50 bg-amber-950/20' : 'border-slate-800 bg-slate-950/50'}`}>
                 <label className="flex items-center justify-between gap-2 cursor-pointer">
                   <span className="font-semibold text-slate-200">{st.code} · {st.name}</span>
-                  <input type="checkbox" checked={Boolean(smed)} onChange={() => toggleSmed(st.id)} />
+                  <input type="checkbox" checked={Boolean(smed)} disabled={readOnly} onChange={() => toggleSmed(st.id)} />
                 </label>
                 {smed && (
                   <div className="grid grid-cols-2 gap-2">
@@ -173,6 +173,7 @@ export function ChangeoverPanel({
                         min={0}
                         className={inputClass}
                         value={smed.internalSetupSec}
+                        disabled={readOnly}
                         onChange={(e) => patchSmed(st.id, { internalSetupSec: Math.max(0, Number(e.target.value) || 0) })}
                       />
                     </label>
@@ -183,6 +184,7 @@ export function ChangeoverPanel({
                         min={0}
                         className={inputClass}
                         value={smed.externalSetupSec}
+                        disabled={readOnly}
                         onChange={(e) => patchSmed(st.id, { externalSetupSec: Math.max(0, Number(e.target.value) || 0) })}
                       />
                     </label>
