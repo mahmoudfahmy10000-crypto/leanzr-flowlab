@@ -142,3 +142,15 @@ test('a file that is not a workbook, and a sheet with no rows, are refused in wo
   assert.equal(empty.tasks.length, 0);
   assert.match(empty.errors[0], /no rows under its header/);
 });
+
+test('a row that ends in blank cells imports as blank, not as a broken row', async () => {
+  // Excel and this app's writer both drop trailing empty cells, so the row comes back short.
+  const result = await parseTasksWorkbook(buildXlsx([{ name: 'Tasks', rows: [
+    ['Code', 'Name', 'Duration_s', 'Category', 'Station_Code', 'Predecessors', 'Ergonomics', 'Description'],
+    ['OP-010', 'قص الصاج', 42, 'VA', 'ST-01'],
+    ['OP-020', 'لحام النقاط', 55, 'VA', 'ST-02', 'OP-010', 'high'],
+  ] }]), stations());
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.tasks.length, 2);
+  assert.equal(result.tasks[0].ergonomics, 'low', 'the blank ergonomics column falls back to its default');
+});

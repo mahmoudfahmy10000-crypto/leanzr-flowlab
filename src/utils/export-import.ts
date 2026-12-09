@@ -225,9 +225,18 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[]):
   return { tasks: errors.length ? [] : tasks, errors };
 }
 
-/** A sheet as CSV text, so a workbook goes through exactly the validation a CSV file goes through. */
+/**
+ * A sheet as CSV text, so a workbook goes through exactly the validation a CSV file goes through.
+ * Excel and this app's own writer both drop trailing empty cells, so a short row is padded to the
+ * header's width: a missing cell at the end of a row is a blank, not a broken row.
+ */
 function sheetToCSV(rows: ReadCell[][]): string {
-  return rows.map((row) => row.map((cell) => escapeCSV(cell === null ? '' : cell)).join(',')).join('\r\n');
+  const width = rows[0]?.length ?? 0;
+  return rows.map((row) => {
+    const padded: ReadCell[] = [...row];
+    while (padded.length < width) padded.push(null);
+    return padded.map((cell) => escapeCSV(cell === null ? '' : cell)).join(',');
+  }).join('\r\n');
 }
 
 /**
