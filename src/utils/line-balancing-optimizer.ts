@@ -6,6 +6,7 @@ import { buildUnits, stationRefusal, taskIsPinned, type ConstraintBlock, type Un
 import { mixBalance, mixShares, taskMixTime, type MixBalance } from './mix-balancing.ts';
 import { stationOperatorsFor } from '../../shared/multi-model.mjs';
 import { absenceReport, type AbsenceReport } from './absence-robustness.ts';
+import type { CrewRoster } from './absence-backfill.ts';
 import { tr, localeNumber } from '../i18n/index.tsx';
 
 /**
@@ -15,6 +16,8 @@ import { tr, localeNumber } from '../i18n/index.tsx';
 export interface MixContext {
   models?: ProductModel[];
   stationPeople?: Record<string, number>;
+  /** Who stands where and what level they hold. When present, an absence is covered by moving somebody. */
+  roster?: CrewRoster | null;
 }
 
 export interface OptimizationResult {
@@ -419,6 +422,7 @@ export function runAbsenceRobustBalancing(
         tasks: entry.result.tasks,
         models: mixContext?.models,
         stationPeople: mixContext?.stationPeople,
+        roster: mixContext?.roster,
         target,
         absences,
       }),

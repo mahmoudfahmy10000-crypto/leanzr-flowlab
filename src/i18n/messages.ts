@@ -39,6 +39,12 @@ export const ar: Record<string, string> = {
   '{task} needs {tools}, which {station} does not have mounted. Mount the tool there or move the step to a station that has it.': '{task} محتاج {tools}، و{station} مش مركّبة عليها. ركّب العدة هناك أو انقل الخطوة لمحطة فيها العدة.',
   '{task} needs {tools}, which {station} does not have mounted.': '{task} محتاج {tools}، و{station} مش مركّبة عليها.',
   'Zone {zone} stands on more than one station ({stations}). A zone is one work area on the product: its steps stay on one station.': 'المنطقة {zone} واقفة على أكتر من محطة ({stations}). المنطقة مساحة شغل واحدة على المنتج: خطواتها تفضل على محطة واحدة.',
+  // ---- covering an absence
+  '{station} was covered by {worker} from {donor}; the station that gave them up loses {cost}s a unit.': '{station} اتغطّت بـ {worker} من {donor}؛ والمحطة اللي سابت الفرد خسرت {cost} ثانية في الوحدة.',
+  '{station} was covered by {worker}, who was free on the line.': '{station} اتغطّت بـ {worker}، وكان فاضي على الخط.',
+  '{station} was covered by moving {tasks} to {stations}.': '{station} اتغطّت بنقل {tasks} لمحطات {stations}.',
+  '{station} could not be covered: {reason}.': '{station} ماتغطّتش: {reason}.',
+  'Load after the plan:': 'الحمل بعد الخطة:',
   // ---- sharing
   'Share with somebody outside this factory': 'شارك الخط مع حد بره المصنع',
   'Share': 'شارك',

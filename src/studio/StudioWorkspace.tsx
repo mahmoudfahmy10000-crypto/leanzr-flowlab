@@ -1,7 +1,7 @@
 /** The engineering studio: the existing engine and views, wrapped in the new shell. */
 import React, { useMemo, useState } from 'react';
 import type { FlowProject, OperatingParameters, Scenario, Task, Workstation } from '../types/flowlab.ts';
-import { stationPeopleFor } from '../utils/evaluate.ts';
+import { crewRosterFor, stationPeopleFor } from '../utils/evaluate.ts';
 import { calculateLineMetrics } from '../utils/engineering-math.ts';
 import { validateProject } from '../utils/project-validation.ts';
 import { KPIRow } from '../components/KPIRow.tsx';
@@ -329,6 +329,7 @@ export function StudioWorkspace({
         currentMetrics={metrics}
         models={project.models ?? []}
         stationPeople={stationPeopleFor(project)}
+        roster={crewRosterFor(project)}
         onApplyOptimization={applyOptimization}
         saveError={saveError}
         onSaveAsScenario={(name, stations, tasks) => {

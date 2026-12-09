@@ -9,6 +9,7 @@ import { evaluateLabourModel, planAbsence } from '../../shared/labour-model.mjs'
 import { computeLineCost } from '../../shared/money-math.mjs';
 import { evaluateMix } from '../../shared/multi-model.mjs';
 import { withDefaults } from './project-defaults.ts';
+import type { CrewRoster } from './absence-backfill.ts';
 
 export interface LabourPerson {
   id: string; name: string; levelId: string | null; levelName: string | null; factor: number | null;
@@ -76,6 +77,22 @@ const runLabour = evaluateLabourModel as unknown as (input: Record<string, unkno
  * A station where anybody's level is missing is left out on purpose: the engine then
  * falls back to the station's operator count rather than inventing a skill factor.
  */
+/**
+ * Who stands on each station and what level they hold, for the absence model. Null when the line
+ * has no recorded crew: the absence score then stays a headcount, and says so.
+ */
+export function crewRosterFor(project: FlowProject): CrewRoster | null {
+  const prepared = withDefaults(project);
+  const workers = prepared.workers ?? [];
+  const stationWorkers = prepared.stationWorkers ?? {};
+  if (!workers.length || !Object.keys(stationWorkers).length) return null;
+  return {
+    workers: workers.map((worker) => ({ id: worker.id, name: worker.name, stationLevels: worker.stationLevels ?? {} })),
+    stationWorkers,
+    levels: (prepared.skillLevels ?? []).map((level) => ({ id: level.id, name: level.name, factor: level.factor })),
+  };
+}
+
 export function stationPeopleFor(project: FlowProject): Record<string, number> {
   const prepared = withDefaults(project);
   const people: Record<string, number> = {};

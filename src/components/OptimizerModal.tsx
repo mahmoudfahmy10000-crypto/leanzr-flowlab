@@ -26,6 +26,7 @@ import { Modal } from './Modal.tsx';
 import { Banner, ghostButtonClass } from './Shell.tsx';
 import { CheckCircle2, ShieldCheck, TrendingUp } from 'lucide-react';
 import { useI18n } from '../i18n/index.tsx';
+import type { CrewRoster } from '../utils/absence-backfill.ts';
 
 interface OptimizerModalProps {
   isOpen: boolean;
@@ -43,6 +44,8 @@ interface OptimizerModalProps {
   models?: ProductModel[];
   /** The people-equivalent standing on each station, the same map the engine uses. */
   stationPeople?: Record<string, number>;
+  /** Who stands where and what level they hold: with a crew recorded, an absence is covered. */
+  roster?: CrewRoster | null;
 }
 
 export const OptimizerModal: React.FC<OptimizerModalProps> = ({
@@ -58,9 +61,10 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
   initialAlgorithm = 'rpw',
   models = [],
   stationPeople = {},
+  roster = null,
 }) => {
   const { t, formatNumber, locale } = useI18n();
-  const mixContext = React.useMemo(() => ({ models, stationPeople }), [models, stationPeople]);
+  const mixContext = React.useMemo(() => ({ models, stationPeople, roster }), [models, stationPeople, roster]);
   const [submissionFailed, setSubmissionFailed] = useState(false);
   const [algorithm, setAlgorithm] = useState<'rpw' | 'lpt' | 'leveling' | 'robust'>(initialAlgorithm);
   const [robustPick, setRobustPick] = useState<RobustCandidate['label'] | null>(null);
@@ -175,11 +179,11 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
             >
               {t('This proposal is a worse balance than RPW at the same target. Bottleneck {cycle}s against {baselineCycle}s; efficiency {efficiency}% against {baselineEfficiency}%; stations {stations} against {baselineStations}. Leveling keeps the stations it is given, so it can land above a fresh packing of the same line.', {
                 stations: optimizationResult.stationsCount,
-                cycle: optimizationResult.maxCycleTime.toFixed(1),
-                efficiency: optimizationResult.efficiencyPercent.toFixed(1),
+                cycle: formatNumber(optimizationResult.maxCycleTime, 1),
+                efficiency: formatNumber(optimizationResult.efficiencyPercent, 1),
                 baselineStations: rpwBaseline.stationsCount,
-                baselineCycle: rpwBaseline.maxCycleTime.toFixed(1),
-                baselineEfficiency: rpwBaseline.efficiencyPercent.toFixed(1),
+                baselineCycle: formatNumber(rpwBaseline.maxCycleTime, 1),
+                baselineEfficiency: formatNumber(rpwBaseline.efficiencyPercent, 1),
               })}
             </Banner>
           )}
@@ -275,7 +279,7 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
                     : 'bg-slate-800/50 text-slate-400 border-slate-700 hover:text-slate-200'
                 }`}
               >
-                {t('Customer Takt ({seconds}s)', { seconds: currentMetrics.taktTimeSeconds.toFixed(1) })}
+                {t('Customer Takt ({seconds}s)', { seconds: formatNumber(currentMetrics.taktTimeSeconds, 1) })}
               </button>
               <button
                 type="button"
@@ -286,7 +290,7 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
                     : 'bg-slate-800/50 text-slate-400 border-slate-700 hover:text-slate-200'
                 }`}
               >
-                {t('Target CT with Buffer ({seconds}s)', { seconds: currentMetrics.targetCycleTimeSeconds.toFixed(1) })}
+                {t('Target CT with Buffer ({seconds}s)', { seconds: formatNumber(currentMetrics.targetCycleTimeSeconds, 1) })}
               </button>
               <div className="flex items-center gap-2">
                 <button
@@ -326,7 +330,10 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
                 <div className="text-sm font-bold text-white flex items-center justify-between">
                   <span>{currentMetrics.actualWorkstationsCount} → {optimizedMetrics.actualWorkstationsCount}</span>
                   <span className={optimizedMetrics.actualWorkstationsCount <= currentMetrics.actualWorkstationsCount ? 'text-emerald-400' : 'text-amber-400'}>
-                    {optimizedMetrics.actualWorkstationsCount - currentMetrics.actualWorkstationsCount > 0 ? `+${optimizedMetrics.actualWorkstationsCount - currentMetrics.actualWorkstationsCount}` : optimizedMetrics.actualWorkstationsCount - currentMetrics.actualWorkstationsCount}
+                    {(() => {
+                    const stationDelta = optimizedMetrics.actualWorkstationsCount - currentMetrics.actualWorkstationsCount;
+                    return stationDelta > 0 ? `+${formatNumber(stationDelta, 0)}` : formatNumber(stationDelta, 0);
+                  })()}
                   </span>
                 </div>
               </div>
@@ -334,9 +341,9 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
               <div className="p-3 bg-slate-900 rounded-lg border border-slate-800">
                 <span className="text-slate-400 block text-[11px] mb-1">{t('Bottleneck CT')}</span>
                 <div className="text-sm font-bold text-white flex items-center justify-between">
-                  <span>{currentMetrics.bottleneckCycleTime.toFixed(1)}s → {optimizedMetrics.bottleneckCycleTime.toFixed(1)}s</span>
+                  <span>{formatNumber(currentMetrics.bottleneckCycleTime, 1)}s → {formatNumber(optimizedMetrics.bottleneckCycleTime, 1)}s</span>
                   <span className={ctDelta <= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                    {ctDelta <= 0 ? `${ctDelta.toFixed(1)}s` : `+${ctDelta.toFixed(1)}s`}
+                    {ctDelta <= 0 ? `${formatNumber(ctDelta, 1)}s` : `+${formatNumber(ctDelta, 1)}s`}
                   </span>
                 </div>
               </div>
@@ -344,9 +351,9 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
               <div className="p-3 bg-slate-900 rounded-lg border border-slate-800">
                 <span className="text-slate-400 block text-[11px] mb-1">{t('Line Efficiency')}</span>
                 <div className="text-sm font-bold text-white flex items-center justify-between">
-                  <span>{currentMetrics.lineBalancingEfficiencyPercent.toFixed(1)}% → {optimizedMetrics.lineBalancingEfficiencyPercent.toFixed(1)}%</span>
+                  <span>{formatNumber(currentMetrics.lineBalancingEfficiencyPercent, 1)}% → {formatNumber(optimizedMetrics.lineBalancingEfficiencyPercent, 1)}%</span>
                   <span className={effDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                    {effDelta >= 0 ? `+${effDelta.toFixed(1)}%` : `${effDelta.toFixed(1)}%`}
+                    {effDelta >= 0 ? `+${formatNumber(effDelta, 1)}%` : `${formatNumber(effDelta, 1)}%`}
                   </span>
                 </div>
               </div>
@@ -354,9 +361,9 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
               <div className="p-3 bg-slate-900 rounded-lg border border-slate-800">
                 <span className="text-slate-400 block text-[11px] mb-1">{t('Smoothness Index')}</span>
                 <div className="text-sm font-bold text-white flex items-center justify-between">
-                  <span>{currentMetrics.smoothnessIndex.toFixed(1)}s → {optimizedMetrics.smoothnessIndex.toFixed(1)}s</span>
+                  <span>{formatNumber(currentMetrics.smoothnessIndex, 1)}s → {formatNumber(optimizedMetrics.smoothnessIndex, 1)}s</span>
                   <span className={optimizedMetrics.smoothnessIndex <= currentMetrics.smoothnessIndex ? 'text-emerald-400' : 'text-amber-400'}>
-                    {(optimizedMetrics.smoothnessIndex - currentMetrics.smoothnessIndex).toFixed(1)}s
+                    {formatNumber(optimizedMetrics.smoothnessIndex - currentMetrics.smoothnessIndex, 1)}s
                   </span>
                 </div>
               </div>
@@ -498,6 +505,41 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
                     })}
                   </p>
                 )
+              )}
+              {deepestWorst && ((deepestWorst.backfills ?? []).length > 0 || (deepestWorst.splits ?? []).length > 0 || (deepestWorst.uncovered ?? []).length > 0) && (
+                <div className="mt-1 space-y-0.5 text-[11px] text-slate-300">
+                  {(deepestWorst.backfills ?? []).map((entry) => (
+                    <p key={`backfill-${entry.code}-${entry.workerId}`}>
+                      {entry.fromCode
+                        ? t('{station} was covered by {worker} from {donor}; the station that gave them up loses {cost}s a unit.', {
+                          station: entry.code, worker: entry.workerName, donor: entry.fromCode,
+                          cost: formatNumber(entry.donorCostSeconds, 1),
+                        })
+                        : t('{station} was covered by {worker}, who was free on the line.', {
+                          station: entry.code, worker: entry.workerName,
+                        })}
+                    </p>
+                  ))}
+                  {(deepestWorst.splits ?? []).length > 0 && (
+                    <p>
+                      {t('{station} was covered by moving {tasks} to {stations}.', {
+                        station: (deepestWorst.splits ?? [])[0].fromCode,
+                        tasks: (deepestWorst.splits ?? []).map((entry) => entry.taskCode).join(listSeparator),
+                        stations: [...new Set((deepestWorst.splits ?? []).map((entry) => entry.toCode))].join(listSeparator),
+                      })}
+                    </p>
+                  )}
+                  {(deepestWorst.uncovered ?? []).map((entry) => (
+                    <p key={`uncovered-${entry.code}`} className="text-rose-300">
+                      {t('{station} could not be covered: {reason}.', { station: entry.code, reason: entry.reason })}
+                    </p>
+                  ))}
+                  {(deepestWorst.stationLoads ?? []).length > 0 && (
+                    <p className="text-slate-400">
+                      {t('Load after the plan:')} {(deepestWorst.stationLoads ?? []).map((entry) => `${entry.code} ${formatNumber(entry.seconds, 1)}s`).join(' · ')}
+                    </p>
+                  )}
+                </div>
               )}
               {robustResult.tradeoff && robustResult.fewest && robustResult.tradeoff.extraStations > 0 && (
                 <p className="mt-1 text-[11px] text-cyan-200">
