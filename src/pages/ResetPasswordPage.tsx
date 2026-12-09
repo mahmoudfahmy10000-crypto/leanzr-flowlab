@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api, ApiRequestError } from '../api.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { apiErrorMessage } from '../api-errors.ts';
 import { Banner, buttonClass, Field, inputClass, LanguageToggle } from '../components/Shell.tsx';
 import { navigate } from '../router.ts';
 
@@ -23,9 +24,9 @@ export function ResetPasswordPage() {
       await api.resetPassword(token, password);
       setDone(true);
     } catch (problem) {
-      setError(problem instanceof ApiRequestError && problem.code === 'token_invalid'
-        ? t('That link has expired or was already used. Ask for a new one.')
-        : t('Something went wrong. Nothing was saved.'));
+      setError(apiErrorMessage(problem, t, {
+        token_invalid: t('That link has expired or was already used. Ask for a new one.'),
+      }));
     } finally {
       setBusy(false);
     }

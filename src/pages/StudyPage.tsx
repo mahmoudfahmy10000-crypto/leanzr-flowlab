@@ -8,6 +8,7 @@ import { Banner, buttonClass, ghostButtonClass, inputClass, LanguageToggle, Spin
 import { studyStandardTime } from '../../shared/study-math.mjs';
 import { downscalePhoto } from '../utils/photo.ts';
 import { navigate } from '../router.ts';
+import { apiErrorMessage } from '../api-errors.ts';
 
 const uid = () => (globalThis.crypto?.randomUUID?.() ?? `el-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
@@ -184,7 +185,7 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
         }
         if (problem instanceof ApiRequestError && problem.status >= 400 && problem.status < 500) {
           setSyncState('offline');
-          setError(problem.code);
+          setError(apiErrorMessage(problem, t));
           return 'conflict';
         }
         setSyncState('pending');
@@ -223,7 +224,7 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
         }
         if (problem instanceof ApiRequestError && problem.status >= 400 && problem.status < 500) {
           setSyncState('offline');
-          setError(problem.code);
+          setError(apiErrorMessage(problem, t));
           return;
         }
         // No answer from the server: the study goes into the queue and is replayed on reconnect.
@@ -451,7 +452,7 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
               const result = await api.applyStudy(studyId, mappings);
               setApplied(`${t('Applied')}: ${result.applied.length} · ${t('Revision')} ${result.project.revision}`);
             } catch (problem) {
-              setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+              setError(apiErrorMessage(problem, t));
             }
           }}
         >

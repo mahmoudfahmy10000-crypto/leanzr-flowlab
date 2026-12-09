@@ -7,6 +7,7 @@ import { lastProject, rememberProject } from '../utils/last-project.ts';
 import { navigate } from '../router.ts';
 import { emptyProject, starterProject } from '../utils/project-defaults.ts';
 import { findSector, projectForSector, sectorTemplates } from '../utils/sector-templates.ts';
+import { apiErrorMessage } from '../api-errors.ts';
 
 
 function SharePanel({ projectId, onError }: { projectId: string; onError: (message: string) => void }) {
@@ -32,7 +33,7 @@ function SharePanel({ projectId, onError }: { projectId: string; onError: (messa
         already_in_factory: t('That person already works in this factory.'),
         not_your_project: t('Only the factory that owns this line can share it.'),
       };
-      onError(problem instanceof ApiRequestError ? (known[problem.code] ?? problem.code) : t('Something went wrong. Nothing was saved.'));
+      onError(apiErrorMessage(problem, t, known));
     } finally { setBusy(false); }
   };
 
@@ -110,7 +111,7 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
         navigate(`/p/${list.projects[0].id}`);
       }
     } catch (problem) {
-      setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+      setError(apiErrorMessage(problem, t));
     }
   };
 
@@ -129,7 +130,7 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
       const result = await api.createProject({ ...data, name: name.trim() || data.name });
       navigate(`/p/${result.project.id}`);
     } catch (problem) {
-      setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+      setError(apiErrorMessage(problem, t));
     } finally {
       setBusy(false);
     }
@@ -148,7 +149,7 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
       setInviteName('');
       await load();
     } catch (problem) {
-      setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+      setError(apiErrorMessage(problem, t));
     } finally {
       setBusy(false);
     }
@@ -288,7 +289,7 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
                         onChange={async (event) => {
                           const role = event.target.value as 'engineer' | 'viewer';
                           try { await api.setMemberRole(member.id, role); await load(); }
-                          catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+                          catch (problem) { setError(apiErrorMessage(problem, t)); }
                         }}
                       >
                         <option value="engineer">{t('Engineer')}</option>
@@ -305,7 +306,7 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
                         className="text-xs text-slate-400 underline hover:text-rose-300"
                         onClick={async () => {
                           try { await (member.disabled_at ? api.enableMember(member.id) : api.disableMember(member.id)); await load(); }
-                          catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+                          catch (problem) { setError(apiErrorMessage(problem, t)); }
                         }}
                       >
                         {member.disabled_at ? t('Turn back on') : t('Turn off')}
@@ -318,7 +319,7 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
                         onClick={async () => {
                           if (!window.confirm(t('Hand the factory over to {name}? You become an engineer and lose the owner controls.', { name: member.name }))) return;
                           try { await api.transferOwnership(member.id); await load(); }
-                          catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+                          catch (problem) { setError(apiErrorMessage(problem, t)); }
                         }}
                       >
                         {t('Make owner')}
@@ -335,7 +336,7 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
               onSubmit={async (event) => {
                 event.preventDefault();
                 try { await api.renameOrg(factoryName); setNote(t('Factory name saved.')); await load(); }
-                catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+                catch (problem) { setError(apiErrorMessage(problem, t)); }
               }}
             >
               <Field label={t('Factory name')}>
@@ -354,7 +355,7 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
                   const target = event.target.value;
                   if (!target || target === org?.id) return;
                   try { await api.switchOrg(target); window.location.reload(); }
-                  catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+                  catch (problem) { setError(apiErrorMessage(problem, t)); }
                 }}
               >
                 {orgs.map((factory) => <option key={factory.id} value={factory.id}>{factory.name}</option>)}

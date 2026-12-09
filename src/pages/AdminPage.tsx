@@ -4,6 +4,7 @@ import { useI18n } from '../i18n/index.tsx';
 import { Banner, buttonClass, ghostButtonClass, inputClass, LanguageToggle, Spinner } from '../components/Shell.tsx';
 import { navigate } from '../router.ts';
 import { PLAN_WORDS, STATUS_WORDS } from '../utils/plan-labels.ts';
+import { apiErrorMessage } from '../api-errors.ts';
 
 const PLANS = ['trial', 'starter', 'pro', 'past_due', 'canceled'] as const;
 const STATUSES = ['trialing', 'active', 'past_due', 'canceled'] as const;
@@ -25,7 +26,7 @@ export function AdminPage({ user, onSignOut }: { user: SessionUser; onSignOut: (
   useEffect(() => {
     const load = async () => {
       try { setOrgs(await api.adminOrgs()); }
-      catch (problem) { setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.')); }
+      catch (problem) { setError(apiErrorMessage(problem, t)); }
     };
     void load();
   }, []);
@@ -39,7 +40,7 @@ export function AdminPage({ user, onSignOut }: { user: SessionUser; onSignOut: (
       setPlanDraft(detail.org.plan);
       setStatusDraft(detail.org.subscription_status);
     } catch (problem) {
-      setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+      setError(apiErrorMessage(problem, t));
     }
   };
 
@@ -54,7 +55,7 @@ export function AdminPage({ user, onSignOut }: { user: SessionUser; onSignOut: (
       setOrgs((prev) => prev ? prev.map((row) => (row.id === org.id ? { ...row, plan: org.plan, subscription_status: org.subscription_status } : row)) : prev);
       setNotice(t('Saved'));
     } catch (problem) {
-      setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+      setError(apiErrorMessage(problem, t));
     } finally {
       setSavingPlan(false);
     }

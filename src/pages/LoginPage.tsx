@@ -4,6 +4,7 @@ import { useI18n } from '../i18n/index.tsx';
 import { Banner, buttonClass, Field, inputClass, LanguageToggle } from '../components/Shell.tsx';
 import { GENERAL_TEMPLATE_ID, projectForSector, sectorTemplates } from '../utils/sector-templates.ts';
 import { emptyProject } from '../utils/project-defaults.ts';
+import { apiErrorMessage } from '../api-errors.ts';
 
 export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser, org: OrgInfo | null) => void }) {
   const { t, locale } = useI18n();
@@ -59,7 +60,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser, org:
           credentials_invalid: t('Wrong email or password.'),
           email_taken: t('That email already has an account. Sign in instead.'),
         };
-        setError(known[problem.code] ?? `${t('Something went wrong. Nothing was saved.')} (${problem.code})`);
+        setError(apiErrorMessage(problem, t, known));
       } else {
         setError(t('The server could not be reached. Your work stays on this screen; do not close the tab.'));
       }

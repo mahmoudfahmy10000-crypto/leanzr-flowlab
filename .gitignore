@@ -12,3 +12,6 @@ dist-site/
 __pycache__/
 *.pyc
 .aistudio/
+
+# a local symlink to a shared node_modules must never travel
+/node_modules

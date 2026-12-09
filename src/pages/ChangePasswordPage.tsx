@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { api, ApiRequestError } from '../api.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { Banner, buttonClass, Field, inputClass, LanguageToggle } from '../components/Shell.tsx';
+import { apiErrorMessage } from '../api-errors.ts';
 
 export function ChangePasswordPage({ forced, onDone, onCancel }: { forced: boolean; onDone: () => void; onCancel?: () => void }) {
   const { t } = useI18n();
@@ -18,7 +19,7 @@ export function ChangePasswordPage({ forced, onDone, onCancel }: { forced: boole
       await api.changePassword(currentPassword, newPassword);
       onDone();
     } catch (problem) {
-      const code = problem instanceof ApiRequestError ? problem.code : 'network';
+      const code = apiErrorMessage(problem, t);
       setError(code === 'current_password_wrong' ? t('Current password is wrong.') : t('Password must be at least 8 characters.'));
     } finally {
       setBusy(false);

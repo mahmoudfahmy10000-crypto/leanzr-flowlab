@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """What the app does with no connection, driven in real Chromium.
 
-Three promises, checked one by one: a line change is refused visibly instead of queued, an
-absentee tap is not pretended to be saved, and a time study recorded offline is held in the
-queue and pushed when the connection returns. The suite starts its own API on a free port
-against a throwaway in-memory database and closes only what it started.
+Three promises, checked one by one: a line change is attempted, refused visibly and leaves the
+server untouched, an absentee tap is not pretended to be saved, and a time study recorded offline
+is held in the queue and pushed when the connection returns. The suite starts its own API on a
+free port against a throwaway in-memory database and closes only what it started.
 """
 
 from __future__ import annotations
@@ -22,6 +22,8 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 SAVE_PAUSED = 'مفيش اتصال بالسيرفر'
+# The device reports no network, so the save is attempted and comes back with no answer at all.
+NETWORK_LOST = 'مش قادر أوصل للسيرفر'
 ABSENCE_NOT_SAVED = 'قايمة الغياب ماتحفظتش'
 QUEUED_BADGE = 'في الطابور على الموبايل'
 
@@ -67,6 +69,11 @@ QUEUE_SIZE = """async () => {
       count.onerror = () => { db.close(); resolve(-3); };
     };
   });
+}"""
+
+PROJECT_REVISION = """async (pid) => {
+  const r = await (await fetch('/api/projects/' + pid, {cache: 'no-store'})).json();
+  return r.project ? r.project.revision : null;
 }"""
 
 STUDY_REVISION = """async (id) => {
@@ -120,12 +127,26 @@ def main() -> int:
             page.locator('button[aria-label^="تعديل OP-010"]').first.click(timeout=5000)
             page.wait_for_timeout(700)
             save = page.get_by_role('button', name='حفظ المهمة').first
-            if not save.is_disabled():
-                failures.append('the task save button stayed enabled with no connection')
-            if SAVE_PAUSED not in page.inner_text('body'):
-                failures.append('the task dialog did not say why saving is paused')
+            # The device's offline flag is a hint, not a verdict: the edit is not blocked before
+            # the request has even been tried.
+            if save.is_disabled():
+                failures.append('the device offline flag alone blocked the save button')
+            save.click()
+            page.wait_for_timeout(1500)
+            body = page.inner_text('body')
+            if NETWORK_LOST not in body:
+                failures.append('a save with no connection did not say the server could not be reached')
+            if SAVE_PAUSED not in body:
+                failures.append('after a save failed at the network layer the studio banner did not appear')
             page.keyboard.press('Escape')
             page.wait_for_timeout(400)
+            context.set_offline(False)
+            page.wait_for_timeout(900)
+            if SAVE_PAUSED in page.inner_text('body'):
+                failures.append('the connection banner stayed after the connection returned')
+            revision = page.evaluate(PROJECT_REVISION, project_id)
+            if revision != 1:
+                failures.append(f'an offline save changed the server copy: revision {revision}')
 
             context.set_offline(False)
             page.wait_for_timeout(600)

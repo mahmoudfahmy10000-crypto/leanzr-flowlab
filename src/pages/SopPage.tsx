@@ -12,6 +12,7 @@ import { evaluateProject } from '../utils/evaluate.ts';
 import { buildSop, type SopClass } from '../utils/sop.ts';
 import { elementStandardTime } from '../../shared/study-math.mjs';
 import { navigate } from '../router.ts';
+import { apiErrorMessage } from '../api-errors.ts';
 
 /**
  * The time printed on the sheet is the standard time per unit: the measured mean, the rating and
@@ -40,7 +41,7 @@ export function SopPage({ projectId, studyId, onBack }: { projectId: string; stu
     if (!studyId) return;
     api.study(studyId)
       .then((result) => setStudy(result.study as unknown as StudyPayload))
-      .catch((problem) => setError(problem instanceof ApiRequestError ? problem.code : 'network'));
+      .catch((problem) => setError(apiErrorMessage(problem, t)));
   }, [studyId]);
 
   const project = state.project;

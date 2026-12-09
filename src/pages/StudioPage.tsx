@@ -6,6 +6,7 @@ import { StudioWorkspace } from '../studio/StudioWorkspace.tsx';
 import { Banner, buttonClass, ghostButtonClass, Spinner } from '../components/Shell.tsx';
 import { useI18n } from '../i18n/index.tsx';
 import { navigate } from '../router.ts';
+import { apiErrorMessage } from '../api-errors.ts';
 
 export function StudioPage({ projectId, onSignOut, onOpenStudy, onOpenReport }: {
   projectId: string;
@@ -28,17 +29,15 @@ export function StudioPage({ projectId, onSignOut, onOpenStudy, onOpenReport }: 
   if (state.status === 'error' || !state.project || !state.meta) {
     return (
       <div className="mx-auto max-w-lg space-y-3 p-6">
-        <Banner tone="danger">{t('The server could not be reached. Your work stays on this screen; do not close the tab.')}</Banner>
+        <Banner tone="danger">{apiErrorMessage(state.problem ?? { code: state.error }, t)}</Banner>
         <button type="button" className={buttonClass} onClick={() => void load()}>{t('Retry')}</button>
       </div>
     );
   }
 
   const commit = async (candidate: FlowProject, note?: string): Promise<boolean> => {
-    if (!online) {
-      setSaveError(t('No connection to the server. Saving is paused until the connection is back.'));
-      return false;
-    }
+    // The save is attempted even when the device reports no network: the request is the test,
+    // and the message comes from what actually happened.
     setSaving(true);
     setSaveError(null);
     const outcome = await save(candidate, note);
@@ -48,7 +47,7 @@ export function StudioPage({ projectId, onSignOut, onOpenStudy, onOpenReport }: 
       setConflict({ revision: outcome.server.revision, data: outcome.server.data });
       return false;
     }
-    setSaveError(`${t('Something went wrong. Nothing was saved.')} (${outcome.error})`);
+    setSaveError(apiErrorMessage(outcome.problem ?? { code: outcome.error }, t));
     return false;
   };
 
@@ -56,8 +55,8 @@ export function StudioPage({ projectId, onSignOut, onOpenStudy, onOpenReport }: 
     try {
       const result = await api.revisions(projectId);
       setHistory(result.revisions);
-    } catch {
-      setSaveError(t('Something went wrong. Nothing was saved.'));
+    } catch (problem) {
+      setSaveError(apiErrorMessage(problem, t));
     }
   };
 

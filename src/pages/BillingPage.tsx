@@ -8,6 +8,7 @@ import { navigate } from '../router.ts';
 const limitText = (value: number | null | undefined, unlimited: string) => (value === null || value === undefined ? unlimited : String(value));
 
 import { PLAN_WORDS, STATUS_WORDS } from '../utils/plan-labels.ts';
+import { apiErrorMessage } from '../api-errors.ts';
 
 export function BillingPage({ user, onSignOut }: { user: SessionUser; onSignOut: () => void }) {
   const { t } = useI18n();
@@ -24,7 +25,7 @@ export function BillingPage({ user, onSignOut }: { user: SessionUser; onSignOut:
     try {
       setState(await api.billing());
     } catch (problem) {
-      setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+      setError(apiErrorMessage(problem, t));
     }
   };
 
@@ -41,7 +42,7 @@ export function BillingPage({ user, onSignOut }: { user: SessionUser; onSignOut:
       }
       window.location.assign(result.url);
     } catch (problem) {
-      setError(problem instanceof ApiRequestError ? problem.code : t('Something went wrong. Nothing was saved.'));
+      setError(apiErrorMessage(problem, t));
     } finally {
       setBusy(null);
     }
