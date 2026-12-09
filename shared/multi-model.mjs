@@ -31,6 +31,7 @@ export function stationSecondsFor(tasks, station, modelId, stationPeople) {
   let machine = 0;
   let unknown = false;
   for (const task of assigned) {
+    if (!taskRunsForModel(task, modelId)) continue; // the model never visits this step
     const time = taskTimeForModel(task, modelId);
     if (time === null) { unknown = true; continue; }
     if (task.kind === 'machine') machine += time; else manual += time;
@@ -41,8 +42,19 @@ export function stationSecondsFor(tasks, station, modelId, stationPeople) {
   return { seconds: manual / operators + machine, operators, unknown };
 }
 
+/**
+ * Whether a task runs in a model. A task with no recorded model list runs in every model, which
+ * is the behaviour of every line recorded before the field existed; a task listed for one model
+ * does not appear in the others, so each model has its own route through the same task list.
+ */
+export function taskRunsForModel(task, modelId) {
+  const recorded = task?.modelIds;
+  return Array.isArray(recorded) && recorded.length > 0 ? recorded.includes(modelId) : true;
+}
+
 /** Time a task takes for one model: its own time for that model, else the shared duration. */
 export function taskTimeForModel(task, modelId) {
+  if (!taskRunsForModel(task, modelId)) return 0;
   const specific = task?.modelTimes?.[modelId];
   if (Number.isFinite(specific) && specific > 0) return specific;
   return Number.isFinite(task?.duration) && task.duration > 0 ? task.duration : null;

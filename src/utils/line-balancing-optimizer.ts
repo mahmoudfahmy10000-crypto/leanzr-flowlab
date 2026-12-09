@@ -1,9 +1,19 @@
 /** Deterministic precedence-aware heuristics under the shared sequential-station model. */
-import type { Task, Workstation, LineCalculations, OperatingParameters } from '../types/flowlab.ts';
+import type { Task, Workstation, LineCalculations, OperatingParameters, ProductModel } from '../types/flowlab.ts';
 import { calculateLineMetrics } from './engineering-math.ts';
 import { topologicalTaskOrder, validateLineModel } from './project-validation.ts';
 import { buildUnits, stationRefusal, taskIsPinned, type ConstraintBlock, type Unit } from './optimizer-constraints.ts';
+import { mixBalance, mixShares, taskMixTime, type MixBalance } from './mix-balancing.ts';
 import { tr } from '../i18n/index.tsx';
+
+/**
+ * The mix the proposal is judged on: the models and their shares, plus the people-equivalent
+ * standing on each station (the same map the engine and the board use).
+ */
+export interface MixContext {
+  models?: ProductModel[];
+  stationPeople?: Record<string, number>;
+}
 
 export interface OptimizationResult {
   algorithm: 'rpw' | 'lpt' | 'leveling';
@@ -16,6 +26,11 @@ export interface OptimizationResult {
   unassignedTasksCount: number;
   assessment: LineCalculations['assessment'];
   summary: string;
+  /**
+   * Per-model and mix-weighted evidence for the proposal. Null when no model mix is recorded,
+   * in which case every number is the single-model number the engine has always reported.
+   */
+  mix: MixBalance | null;
 }
 
 type Algorithm = OptimizationResult['algorithm'];
@@ -26,10 +41,14 @@ function constraintReason(block: ConstraintBlock): LineCalculations['assessment'
   return { code, status: 'infeasible', message: block.message };
 }
 
-/** Iterative DAG traversal: a cyclic or malformed graph has no positional weights. */
-export function calculatePositionalWeights(tasks: Task[]): Map<string, number> {
+/**
+ * Iterative DAG traversal: a cyclic or malformed graph has no positional weights.
+ * `durationOf` lets a mixed line weigh the graph by the average unit's time.
+ */
+export function calculatePositionalWeights(tasks: Task[], durationOf?: (task: Task) => number): Map<string, number> {
+  const weight = (task: Task) => (durationOf ? durationOf(task) : task.duration);
   const { order, issues } = topologicalTaskOrder(tasks);
-  if (issues.length || tasks.some((task) => !Number.isFinite(task.duration) || task.duration <= 0)) {
+  if (issues.length || tasks.some((task) => !Number.isFinite(weight(task)) || weight(task) <= 0)) {
     return new Map();
   }
   const taskMap = new Map(tasks.map((task) => [task.id, task]));
@@ -45,7 +64,7 @@ export function calculatePositionalWeights(tasks: Task[]): Map<string, number> {
     for (const successor of [...descendants]) {
       for (const descendant of successors.get(successor)!) descendants.add(descendant);
     }
-    weights.set(id, taskMap.get(id)!.duration + [...descendants].reduce((sum, child) => sum + taskMap.get(child)!.duration, 0));
+    weights.set(id, weight(taskMap.get(id)!) + [...descendants].reduce((sum, child) => sum + weight(taskMap.get(child)!), 0));
   }
   return weights;
 }
@@ -75,17 +94,25 @@ function finishResult(
   tasks: Task[],
   target: number,
   extraReasons: LineCalculations['assessment']['reasons'] = [],
-  detail = ''
+  detail = '',
+  mixContext?: MixContext,
 ): OptimizationResult {
   const metrics = calculateLineMetrics(stations, tasks, targetParameters(target));
+  // A recorded mix is judged on the average unit's peak, not on one model's. The engine still
+  // validates the model (routing, identities, resources); only the target comparison moves.
+  const { shares } = mixShares(mixContext?.models);
+  const mix = shares.length
+    ? mixBalance(stations, tasks, shares, mixContext?.stationPeople ?? {}, target)
+    : null;
+  const cycleForTarget = mix ? mix.peakSeconds : metrics.bottleneckCycleTime;
   // Replace only the synthetic customer-takt comparison with the original target.
   // A reciprocal round trip can move decimal boundaries by an ulp; validity,
   // routing, completeness and resource reasons still come from the evaluator.
   const reasons = [...metrics.assessment.reasons.filter((reason) => reason.code !== 'OVER_TAKT'), ...extraReasons];
   const invalidTarget = targetIssue(target);
   if (invalidTarget) reasons.push(invalidTarget);
-  if (!invalidTarget && metrics.bottleneckCycleTime > target) {
-    reasons.push({ code: 'optimizer_target_exceeded', status: 'infeasible', message: tr('Returned station load {load}s exceeds the {target}s target. Increase the target or revise the allocation; indivisible tasks cannot be accelerated by adding operators.', { load: metrics.bottleneckCycleTime.toFixed(1), target: target.toFixed(1) }) });
+  if (!invalidTarget && cycleForTarget > target) {
+    reasons.push({ code: 'optimizer_target_exceeded', status: 'infeasible', message: tr('Returned station load {load}s exceeds the {target}s target. Increase the target or revise the allocation; indivisible tasks cannot be accelerated by adding operators.', { load: cycleForTarget.toFixed(1), target: target.toFixed(1) }) });
   }
   const uniqueReasons = reasons.filter((reason, index) => reasons.findIndex((other) => other.code === reason.code && other.message === reason.message) === index);
   const status = (['invalid', 'incomplete', 'unsupported', 'infeasible'] as const).find((state) => uniqueReasons.some((reason) => reason.status === state)) ?? 'valid';
@@ -98,20 +125,21 @@ function finishResult(
     assigned: tasks.length - unassignedTasksCount,
     total: tasks.length,
     stations: stations.length,
-    cycle: metrics.bottleneckCycleTime.toFixed(1),
-    efficiency: metrics.lineBalancingEfficiencyPercent.toFixed(1),
+    cycle: cycleForTarget.toFixed(1),
+    efficiency: (mix ? mix.efficiencyPercent : metrics.lineBalancingEfficiencyPercent).toFixed(1),
   }) + (detail ? ` ${detail}` : '');
   return {
     algorithm,
     stations,
     tasks,
     stationsCount: stations.length,
-    maxCycleTime: metrics.bottleneckCycleTime,
-    efficiencyPercent: metrics.lineBalancingEfficiencyPercent,
-    smoothnessIndex: metrics.smoothnessIndex,
+    maxCycleTime: cycleForTarget,
+    efficiencyPercent: mix ? mix.efficiencyPercent : metrics.lineBalancingEfficiencyPercent,
+    smoothnessIndex: mix ? mix.smoothnessIndex : metrics.smoothnessIndex,
     unassignedTasksCount,
     assessment,
     summary,
+    mix,
   };
 }
 
@@ -133,7 +161,7 @@ function createStations(count: number, existing: Workstation[]): Workstation[] {
   });
 }
 
-function runPacking(tasks: Task[], target: number, existingStations: Workstation[], algorithm: 'rpw' | 'lpt'): OptimizationResult {
+function runPacking(tasks: Task[], target: number, existingStations: Workstation[], algorithm: 'rpw' | 'lpt', mixContext?: MixContext): OptimizationResult {
   // Packing rebuilds assignments, but never repairs malformed identities, fields, or graphs.
   const issues = validateLineModel(existingStations, tasks.map((task) => ({ ...task, assignedStationId: null })));
   if (issues.length || targetIssue(target)) {
@@ -141,9 +169,15 @@ function runPacking(tasks: Task[], target: number, existingStations: Workstation
       issues.map((issue) => ({ code: issue.code, message: issue.message, status: 'invalid' as const })));
   }
   const { units, blocked } = buildUnits(tasks, existingStations);
-  const weights = algorithm === 'rpw' ? calculatePositionalWeights(tasks) : new Map<string, number>();
-  const unitWeight = (unit: Unit) => unit.members.reduce((total, task) => total + (weights.get(task.id) ?? task.duration), 0);
-  const ordered = [...units].sort((a, b) => (algorithm === 'rpw' ? unitWeight(b) - unitWeight(a) : 0) || b.duration - a.duration || a.id.localeCompare(b.id));
+  // Every load on a mixed line is the average unit's load: each model's time for the task,
+  // weighted by that model's share of the volume. With no models recorded this is the plain
+  // duration, so a single-model line balances exactly as before.
+  const { shares } = mixShares(mixContext?.models);
+  const timeOf = (task: Task) => (shares.length ? taskMixTime(task, shares) : task.duration);
+  const unitTime = (unit: Unit) => unit.members.reduce((total, task) => total + timeOf(task), 0);
+  const weights = algorithm === 'rpw' ? calculatePositionalWeights(tasks, timeOf) : new Map<string, number>();
+  const unitWeight = (unit: Unit) => unit.members.reduce((total, task) => total + (weights.get(task.id) ?? timeOf(task)), 0);
+  const ordered = [...units].sort((a, b) => (algorithm === 'rpw' ? unitWeight(b) - unitWeight(a) : 0) || unitTime(b) - unitTime(a) || a.id.localeCompare(b.id));
 
   const slots: { station: Workstation; load: number }[] = [];
   const placedTaskStation = new Map<string, string>();
@@ -163,7 +197,7 @@ function runPacking(tasks: Task[], target: number, existingStations: Workstation
       slot = { station: { ...home }, load: 0 };
       slots.push(slot);
     }
-    slot.load += unit.duration;
+    slot.load += unitTime(unit);
     place(unit, slot.station);
   }
 
@@ -182,7 +216,7 @@ function runPacking(tasks: Task[], target: number, existingStations: Workstation
     });
     for (const [index, slot] of slots.entries()) {
       for (const unit of eligible) {
-        if (slot.load + unit.duration > target) continue;
+        if (slot.load + unitTime(unit) > target) continue;
         if (!precedenceFits(unit, index)) continue;
         if (stationRefusal(unit, slot.station, placedTaskStation, tasks)) continue;
         chosenUnit = unit;
@@ -202,12 +236,12 @@ function runPacking(tasks: Task[], target: number, existingStations: Workstation
       }
       // Nothing fits an existing station, so this unit opens one. Oversize work stays visible
       // as an explicitly infeasible proposal, never as balanced, and never loops forever.
-      slots.push({ station: created, load: next.duration });
+      slots.push({ station: created, load: unitTime(next) });
       place(next, created);
       remaining.splice(remaining.indexOf(next), 1);
       continue;
     }
-    chosenSlot!.load += chosenUnit.duration;
+    chosenSlot!.load += unitTime(chosenUnit);
     place(chosenUnit, chosenSlot!.station);
     remaining.splice(remaining.indexOf(chosenUnit), 1);
   }
@@ -216,28 +250,31 @@ function runPacking(tasks: Task[], target: number, existingStations: Workstation
   const updatedTasks = tasks.map((task) => ({ ...task, assignedStationId: placedTaskStation.get(task.id) ?? null }));
   const constraintReasons = blocked.map((entry) => constraintReason(entry));
   return finishResult(algorithm, stations, updatedTasks, target, constraintReasons,
-    constraintReasons.length ? `${constraintReasons.length} constraint(s) stopped a move; see the reasons list.` : '');
+    constraintReasons.length ? `${constraintReasons.length} constraint(s) stopped a move; see the reasons list.` : '', mixContext);
 }
 
-export function runRPWOptimization(tasks: Task[], targetCycleTime: number, existingStations: Workstation[] = []): OptimizationResult {
-  return runPacking(tasks, targetCycleTime, existingStations, 'rpw');
+export function runRPWOptimization(tasks: Task[], targetCycleTime: number, existingStations: Workstation[] = [], mixContext?: MixContext): OptimizationResult {
+  return runPacking(tasks, targetCycleTime, existingStations, 'rpw', mixContext);
 }
 
-export function runLPTOptimization(tasks: Task[], targetCycleTime: number, existingStations: Workstation[] = []): OptimizationResult {
-  return runPacking(tasks, targetCycleTime, existingStations, 'lpt');
+export function runLPTOptimization(tasks: Task[], targetCycleTime: number, existingStations: Workstation[] = [], mixContext?: MixContext): OptimizationResult {
+  return runPacking(tasks, targetCycleTime, existingStations, 'lpt', mixContext);
 }
 
 /** Adjacent task moves minimize squared station load using one authoritative, current assignment map. */
-export function runSmoothnessLeveling(stations: Workstation[], tasks: Task[], maxAllowedCycleTime: number): OptimizationResult {
+export function runSmoothnessLeveling(stations: Workstation[], tasks: Task[], maxAllowedCycleTime: number, mixContext?: MixContext): OptimizationResult {
   const clonedStations = stations.map((station) => ({ ...station }));
   const clonedTasks = tasks.map((task) => ({ ...task }));
-  const initial = finishResult('leveling', clonedStations, clonedTasks, maxAllowedCycleTime);
+  const initial = finishResult('leveling', clonedStations, clonedTasks, maxAllowedCycleTime, [], '', mixContext);
   if (initial.assessment.status === 'invalid' || initial.assessment.status === 'incomplete' || targetIssue(maxAllowedCycleTime)) return initial;
   const stationIndex = new Map(stations.map((station, index) => [station.id, index]));
   const assignment = new Map(clonedTasks.map((task) => [task.id, stationIndex.get(task.assignedStationId!)!]));
   const successors = new Map(tasks.map((task) => [task.id, [] as string[]]));
   for (const task of tasks) for (const predecessor of task.predecessors) successors.get(predecessor)!.push(task.id);
-  const loads = stations.map((station) => clonedTasks.filter((task) => task.assignedStationId === station.id).reduce((sum, task) => sum + task.duration, 0));
+  // Leveling evens the average unit's load, so the mix decides which moves are improvements.
+  const { shares } = mixShares(mixContext?.models);
+  const timeOf = (task: Task) => (shares.length ? taskMixTime(task, shares) : task.duration);
+  const loads = stations.map((station) => clonedTasks.filter((task) => task.assignedStationId === station.id).reduce((sum, task) => sum + timeOf(task), 0));
   let passes = 0;
   const blocked: ConstraintBlock[] = [];
   for (; passes < 50; passes++) {
@@ -247,7 +284,7 @@ export function runSmoothnessLeveling(stations: Workstation[], tasks: Task[], ma
       if (taskIsPinned(task, stations)) continue;
       const from = assignment.get(task.id)!;
       for (const to of [from - 1, from + 1]) {
-        if (to < 0 || to >= stations.length || loads[to] + task.duration > maxAllowedCycleTime) continue;
+        if (to < 0 || to >= stations.length || loads[to] + timeOf(task) > maxAllowedCycleTime) continue;
         if (task.predecessors.some((id) => assignment.get(id)! > to) || successors.get(task.id)!.some((id) => assignment.get(id)! < to)) continue;
         const placedNow = new Map(clonedTasks.map((entry) => [entry.id, stations[assignment.get(entry.id)!].id]));
         const refusal = stationRefusal(
@@ -264,10 +301,10 @@ export function runSmoothnessLeveling(stations: Workstation[], tasks: Task[], ma
           continue;
         }
         const before = Math.abs(loads[from] - loads[to]);
-        const after = Math.abs((loads[from] - task.duration) - (loads[to] + task.duration));
+        const after = Math.abs((loads[from] - timeOf(task)) - (loads[to] + timeOf(task)));
         if (after >= before - 1e-9) continue;
-        loads[from] -= task.duration;
-        loads[to] += task.duration;
+        loads[from] -= timeOf(task);
+        loads[to] += timeOf(task);
         assignment.set(task.id, to);
         task.assignedStationId = stations[to].id;
         improved = true;
@@ -278,7 +315,7 @@ export function runSmoothnessLeveling(stations: Workstation[], tasks: Task[], ma
   }
   const constraintReasons = blocked.map((entry) => constraintReason(entry));
   return finishResult('leveling', clonedStations, clonedTasks, maxAllowedCycleTime, constraintReasons,
-    `Leveling stopped after ${passes + 1} passes; this heuristic does not prove an optimum.${constraintReasons.length ? ` ${constraintReasons.length} constraint(s) stopped a move.` : ''}`);
+    `Leveling stopped after ${passes + 1} passes; this heuristic does not prove an optimum.${constraintReasons.length ? ` ${constraintReasons.length} constraint(s) stopped a move.` : ''}`, mixContext);
 }
 
 export interface ProposalComparison {

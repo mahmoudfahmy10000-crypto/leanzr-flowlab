@@ -91,6 +91,12 @@ export interface Task {
   toolsAndFixtures?: string[];
   /** Per-model time for this task. A model with no entry uses the shared duration. */
   modelTimes?: Record<string, number>;
+  /**
+   * The models this task runs in. Absent or empty means every model, which is the behaviour of
+   * every line recorded before this field existed. A task listed for one model does not run in
+   * the others, so each model has its own route through the same task list.
+   */
+  modelIds?: string[];
   /** 'machine' time is the machine's, not the operator's: it is not divided by the crew. Absent means manual work. */
   kind?: 'manual' | 'machine';
   /** Tied to its station (a machine, a fixture, a jig): the optimizer never moves it. */
