@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS organizations (
   plan text NOT NULL DEFAULT 'trial',
   subscription_status text NOT NULL DEFAULT 'trialing',
   stripe_customer_id text,
+  sector text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 

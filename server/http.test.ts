@@ -361,3 +361,28 @@ test('a viewer is told by the server that they can read and not write', async ()
     await app.close();
   }
 });
+
+test('the sector a factory picks at sign-up is kept, and a made-up one is dropped', async () => {
+  const app = await fresh();
+  try {
+    const register = async (email: string, sector?: string) => {
+      const response = await app.inject({
+        method: 'POST', url: '/api/auth/register',
+        payload: { orgName: 'مصنع الأجهزة', name: 'منى', email, password: 'strong-pass-1', ...(sector === undefined ? {} : { sector }) },
+      });
+      assert.equal(response.statusCode, 201, response.body);
+      const cookie = cookieOf(response);
+      const me = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie } });
+      assert.equal(me.statusCode, 200, me.body);
+      const profile = JSON.parse(me.body);
+      // 'absent' means the field was not answered at all; null means answered with no sector.
+      return profile.org && 'sector' in profile.org ? profile.org.sector : 'absent';
+    };
+
+    assert.equal(await register('sector-a@test.local', 'home-appliances'), 'home-appliances');
+    assert.equal(await register('sector-b@test.local', 'not a sector!'), null, 'a junk id is stored as no answer, not as a wrong sector');
+    assert.equal(await register('sector-c@test.local'), null, 'a client that never sends a sector still registers');
+  } finally {
+    await app.close();
+  }
+});

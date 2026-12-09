@@ -8,7 +8,7 @@ export interface SessionUser {
   /** May look across every factory. Granted by configuration, never by a screen. */
   isSuperAdmin?: boolean;
 }
-export interface OrgInfo { id: string; name: string; role: OrgRole }
+export interface OrgInfo { id: string; name: string; role: OrgRole; sector?: string | null }
 export type OrgRole = 'owner' | 'engineer' | 'viewer';
 export interface OrgMember { id: string; name: string; email: string; role: OrgRole; disabled_at?: string | null; last_login_at?: string | null }
 export interface FactorySummary { id: string; name: string; role: OrgRole }
@@ -138,7 +138,7 @@ export const realApi = {
     } catch { org = null; }
     return { user, org };
   },
-  register: (input: { email: string; name: string; password: string; orgName: string }) =>
+  register: (input: { email: string; name: string; password: string; orgName: string; sector?: string | null }) =>
     post<{ user: SessionUser; org: OrgInfo }>('/api/auth/register', input),
   logout: () => post<{ ok: boolean }>('/api/auth/logout'),
   changePassword: (currentPassword: string, newPassword: string) =>

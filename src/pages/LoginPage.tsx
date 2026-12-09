@@ -2,17 +2,32 @@ import React, { useState } from 'react';
 import { api, ApiRequestError, type OrgInfo, type SessionUser } from '../api.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { Banner, buttonClass, Field, inputClass, LanguageToggle } from '../components/Shell.tsx';
+import { GENERAL_TEMPLATE_ID, projectForSector, sectorTemplates } from '../utils/sector-templates.ts';
+import { emptyProject } from '../utils/project-defaults.ts';
 
 export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser, org: OrgInfo | null) => void }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [orgName, setOrgName] = useState('');
+  const [sector, setSector] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+
+  /**
+   * A new factory opens on its sector's line instead of an empty screen. The line it gets is an
+   * ordinary project: the studio edits it like any other. If this fails the account is still
+   * made and the projects screen offers the same choice again.
+   */
+  const seedFirstLine = async (chosen: string) => {
+    if (!chosen) return;
+    const project = chosen === GENERAL_TEMPLATE_ID ? emptyProject('خط جديد') : projectForSector(chosen);
+    if (!project) return;
+    try { await api.createProject(project); } catch { /* nothing was lost: the picker is on the projects screen */ }
+  };
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -26,7 +41,8 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser, org:
       }
       const result = mode === 'signin'
         ? await api.login(email.trim(), password)
-        : await api.register({ email: email.trim(), name: name.trim(), password, orgName: orgName.trim() });
+        : await api.register({ email: email.trim(), name: name.trim(), password, orgName: orgName.trim(), sector: sector || null });
+      if (mode === 'register') await seedFirstLine(sector);
       onSignedIn(result.user, result.org);
     } catch (problem) {
       if (problem instanceof ApiRequestError) {
@@ -82,6 +98,20 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser, org:
               <Field label={t('Factory name')}>
                 <input className={inputClass} value={orgName} onChange={(event) => setOrgName(event.target.value)} required />
               </Field>
+              <Field label={t('Your sector')}>
+                <select className={inputClass} value={sector} onChange={(event) => setSector(event.target.value)}>
+                  <option value="">{t('Not now, I will pick later')}</option>
+                  {sectorTemplates.map((template) => (
+                    <option key={template.id} value={template.id}>
+                      {locale === 'ar' ? template.nameAr : template.nameEn}
+                    </option>
+                  ))}
+                  <option value={GENERAL_TEMPLATE_ID}>{t('General blank line')}</option>
+                </select>
+              </Field>
+              <p className="text-xs text-slate-400">
+                {t('We open your first line from your sector, ready to edit. Pick a sector and you land on a working line, not an empty page.')}
+              </p>
             </>
           )}
           <Field label={t('Email')}>

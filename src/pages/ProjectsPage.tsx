@@ -6,6 +6,7 @@ import { BackupPanel } from '../components/BackupPanel.tsx';
 import { lastProject, rememberProject } from '../utils/last-project.ts';
 import { navigate } from '../router.ts';
 import { emptyProject, starterProject } from '../utils/project-defaults.ts';
+import { findSector, projectForSector, sectorTemplates } from '../utils/sector-templates.ts';
 
 
 function SharePanel({ projectId, onError }: { projectId: string; onError: (message: string) => void }) {
@@ -79,14 +80,15 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
   onSignOut: () => void;
   onChangePassword: () => void;
 }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, locale } = useI18n();
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
-  const [startFrom, setStartFrom] = useState<'sample' | 'empty'>('sample');
+  // The factory's own sector, when it gave one at sign-up, is the natural default here.
+  const [startFrom, setStartFrom] = useState<string>(org?.sector && findSector(org.sector) ? org.sector : 'sample');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState<'engineer' | 'viewer'>('engineer');
@@ -119,7 +121,11 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
     setBusy(true);
     setError(null);
     try {
-      const data = startFrom === 'sample' ? starterProject(name.trim() || undefined) : emptyProject(name.trim() || 'خط جديد');
+      const data = startFrom === 'sample'
+        ? starterProject(name.trim() || undefined)
+        : startFrom === 'empty'
+          ? emptyProject(name.trim() || 'خط جديد')
+          : projectForSector(startFrom) ?? starterProject(name.trim() || undefined);
       const result = await api.createProject({ ...data, name: name.trim() || data.name });
       navigate(`/p/${result.project.id}`);
     } catch (problem) {
@@ -188,21 +194,24 @@ export function ProjectsPage({ user, org, onSignOut, onChangePassword }: {
               <Field label={t('Project name')}>
                 <input className={inputClass} value={name} onChange={(event) => setName(event.target.value)} required />
               </Field>
-              <div className="flex flex-wrap gap-2 text-sm">
-                {(['sample', 'empty'] as const).map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    onClick={() => setStartFrom(option)}
-                    aria-pressed={startFrom === option}
-                    className={`rounded-lg border px-3 py-2 ${
-                      startFrom === option ? 'border-cyan-500 bg-cyan-500/10 text-cyan-200' : 'border-slate-700 text-slate-300'
-                    }`}
-                  >
-                    {option === 'sample' ? t('Start from the sample line') : t('Empty line')}
-                  </button>
-                ))}
-              </div>
+              <Field label={t('Start the line from')}>
+                <select className={inputClass} value={startFrom} onChange={(event) => setStartFrom(event.target.value)}>
+                  <optgroup label={t('Sector templates')}>
+                    {sectorTemplates.map((template) => (
+                      <option key={template.id} value={template.id}>
+                        {locale === 'ar' ? template.nameAr : template.nameEn} · {template.product}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={t('Other starting points')}>
+                    <option value="sample">{t('Start from the sample line')}</option>
+                    <option value="empty">{t('General blank line')}</option>
+                  </optgroup>
+                </select>
+              </Field>
+              <p className="text-xs text-slate-400">
+                {t('Every template loads fully editable: rename the operations, change the times, add or delete a station. Nothing about it stays locked.')}
+              </p>
               <button type="submit" className={buttonClass} disabled={busy}>{busy ? t('Working') : t('Create project')}</button>
             </form>
           )}

@@ -55,6 +55,8 @@ interface OrgRow {
   plan: string;
   subscription_status: string;
   created_at: string;
+  /** The sector this factory picked at sign-up, or null when it skipped the question. */
+  sector: string | null;
 }
 
 const isUniqueViolation = (problem: unknown) =>
@@ -65,11 +67,11 @@ export function accounts(db: Db) {
     (await db.query<UserRow>('SELECT id, org_id, name, email, password_hash, role, locale, must_change_password, token_version FROM users WHERE lower(email) = $1', [email])).rows[0];
 
   const orgById = async (orgId: string) =>
-    (await db.query<OrgRow>('SELECT id, name, plan, subscription_status, created_at FROM organizations WHERE id = $1', [orgId])).rows[0];
+    (await db.query<OrgRow>('SELECT id, name, plan, subscription_status, created_at, sector FROM organizations WHERE id = $1', [orgId])).rows[0];
 
   return {
     /** A new factory and its first owner in one step. */
-    async register(input: { orgName: string; name: string; email: string; password: string; locale?: string }) {
+    async register(input: { orgName: string; name: string; email: string; password: string; locale?: string; sector?: string | null }) {
       const orgName = input.orgName.trim();
       const name = input.name.trim();
       const email = input.email.trim().toLowerCase();
@@ -81,11 +83,15 @@ export function accounts(db: Db) {
       const orgId = newId('org');
       const userId = newId('usr');
       const locale = input.locale === 'en' ? 'en' : 'ar';
+      // A sector id is a slug the client picked from its own catalogue. Anything else is dropped
+      // rather than stored: a wrong sector would seed the wrong line, and a missing one costs
+      // nothing because the factory can pick again when it creates a project.
+      const sector = typeof input.sector === 'string' && /^[a-z][a-z0-9-]{1,30}$/.test(input.sector) ? input.sector : null;
       try {
         // Both rows or neither: a factory that exists with no owner can never be signed into
         // and blocks its own name.
         await db.transaction(async (q) => {
-          await q('INSERT INTO organizations (id, name, plan, subscription_status) VALUES ($1, $2, $3, $4)', [orgId, orgName, 'trial', 'trialing']);
+          await q('INSERT INTO organizations (id, name, plan, subscription_status, sector) VALUES ($1, $2, $3, $4, $5)', [orgId, orgName, 'trial', 'trialing', sector]);
           await q(
             'INSERT INTO users (id, org_id, name, email, password_hash, role, locale, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
             [userId, orgId, name, email, await hashPassword(input.password), 'owner', locale, false],
@@ -100,7 +106,7 @@ export function accounts(db: Db) {
       return {
         session,
         user: { id: userId, name, email, role: 'owner' as Role, locale },
-        org: { id: orgId, name: orgName, plan: 'trial' },
+        org: { id: orgId, name: orgName, plan: 'trial', sector },
       };
     },
 
@@ -158,6 +164,7 @@ export function accounts(db: Db) {
         org: org ? {
           id: org.id, name: org.name, plan: org.plan, subscriptionStatus: org.subscription_status,
           createdAt: org.created_at, role: session.role,
+          sector: org.sector ?? null,
         } : null,
       };
     },

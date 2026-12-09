@@ -192,9 +192,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   app.post('/api/auth/register', {
     config: { rateLimit: { max: 10, timeWindow: '10 minutes' } },
   }, async (request, reply) => {
-    const body = request.body as { orgName?: string; name?: string; email?: string; password?: string; locale?: string };
+    const body = request.body as { orgName?: string; name?: string; email?: string; password?: string; locale?: string; sector?: string | null };
     const registered = await accountsApi.register({
       orgName: body.orgName ?? '', name: body.name ?? '', email: body.email ?? '', password: body.password ?? '', locale: body.locale,
+      sector: body.sector ?? null,
     });
     await syncSuperAdmin(registered.session.userId, registered.session.email);
     await signIn(registered.session, reply);

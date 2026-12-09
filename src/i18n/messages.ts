@@ -693,6 +693,15 @@ export const ar: Record<string, string> = {
   'Remove the photo': 'شيل الصورة',
   'Take a photo': 'صوّر الخطوة',
   'Replace the photo': 'غيّر الصورة',
+  // ---- sector templates
+  'Your sector': 'قطاعك',
+  'Not now, I will pick later': 'مش دلوقتي، هختار بعدين',
+  'General blank line': 'خط فاضي عام',
+  'We open your first line from your sector, ready to edit. Pick a sector and you land on a working line, not an empty page.': 'بنفتح أول خط ليك من قطاعك جاهز للتعديل. اختار قطاعك وتلاقي خط شغال قدامك، مش صفحة فاضية.',
+  'Start the line from': 'ابدأ الخط من',
+  'Sector templates': 'قوالب القطاعات',
+  'Other starting points': 'نقط بداية تانية',
+  'Every template loads fully editable: rename the operations, change the times, add or delete a station. Nothing about it stays locked.': 'كل قالب بيتحمّل قابل للتعديل بالكامل: غيّر أسماء العمليات، عدّل الأوقات، ضيف أو احذف محطة. مفيش حاجة فيه مقفولة.',
   // ---- cost of loss
   'Cost of loss': 'تكلفة الفقد',
   'Today ({date}) is recorded. The month includes it.': 'النهاردة ({date}) متسجلة. الشهر شاملها.',
