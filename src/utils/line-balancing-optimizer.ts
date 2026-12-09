@@ -3,6 +3,7 @@ import type { Task, Workstation, LineCalculations, OperatingParameters } from '.
 import { calculateLineMetrics } from './engineering-math.ts';
 import { topologicalTaskOrder, validateLineModel } from './project-validation.ts';
 import { buildUnits, stationRefusal, taskIsPinned, type ConstraintBlock, type Unit } from './optimizer-constraints.ts';
+import { tr } from '../i18n/index.tsx';
 
 export interface OptimizationResult {
   algorithm: 'rpw' | 'lpt' | 'leveling';
@@ -51,7 +52,7 @@ export function calculatePositionalWeights(tasks: Task[]): Map<string, number> {
 
 function targetIssue(target: number): LineCalculations['assessment']['reasons'][number] | undefined {
   if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(3600 / target)) {
-    return { code: 'optimizer_target', status: 'invalid', message: 'Enter a finite, positive target cycle time within the supported numeric range.' };
+    return { code: 'optimizer_target', status: 'invalid', message: tr('Enter a finite, positive target cycle time within the supported numeric range.') };
   }
 }
 
@@ -84,14 +85,22 @@ function finishResult(
   const invalidTarget = targetIssue(target);
   if (invalidTarget) reasons.push(invalidTarget);
   if (!invalidTarget && metrics.bottleneckCycleTime > target) {
-    reasons.push({ code: 'optimizer_target_exceeded', status: 'infeasible', message: `Returned station load ${metrics.bottleneckCycleTime.toFixed(1)}s exceeds the ${target.toFixed(1)}s target. Increase the target or revise the allocation; indivisible tasks cannot be accelerated by adding operators.` });
+    reasons.push({ code: 'optimizer_target_exceeded', status: 'infeasible', message: tr('Returned station load {load}s exceeds the {target}s target. Increase the target or revise the allocation; indivisible tasks cannot be accelerated by adding operators.', { load: metrics.bottleneckCycleTime.toFixed(1), target: target.toFixed(1) }) });
   }
   const uniqueReasons = reasons.filter((reason, index) => reasons.findIndex((other) => other.code === reason.code && other.message === reason.message) === index);
   const status = (['invalid', 'incomplete', 'unsupported', 'infeasible'] as const).find((state) => uniqueReasons.some((reason) => reason.status === state)) ?? 'valid';
   const assessment: LineCalculations['assessment'] = { ...metrics.assessment, status, reasons: uniqueReasons };
   const stationIds = new Set(stations.map((station) => station.id));
   const unassignedTasksCount = tasks.filter((task) => !task.assignedStationId || !stationIds.has(task.assignedStationId)).length;
-  const summary = `${algorithm.toUpperCase()} proposal: ${status}. ${tasks.length - unassignedTasksCount}/${tasks.length} tasks allocated across ${stations.length} stations; bottleneck ${metrics.bottleneckCycleTime.toFixed(1)}s, efficiency ${metrics.lineBalancingEfficiencyPercent.toFixed(1)}%.${detail ? ` ${detail}` : ''}`;
+  const summary = tr('{algorithm} proposal: {status}. {assigned}/{total} tasks allocated across {stations} stations; bottleneck {cycle}s, efficiency {efficiency}%.', {
+    algorithm: algorithm.toUpperCase(),
+    status: tr(status),
+    assigned: tasks.length - unassignedTasksCount,
+    total: tasks.length,
+    stations: stations.length,
+    cycle: metrics.bottleneckCycleTime.toFixed(1),
+    efficiency: metrics.lineBalancingEfficiencyPercent.toFixed(1),
+  }) + (detail ? ` ${detail}` : '');
   return {
     algorithm,
     stations,
@@ -148,7 +157,7 @@ function runPacking(tasks: Task[], target: number, existingStations: Workstation
     if (!slot) {
       const home = existingStations.find((station) => station.id === unit.pinnedStationId);
       if (!home) {
-        blocked.push({ taskId: unit.members[0].id, code: 'no_station', message: `${unit.members.map((member) => member.code).join('، ')} are pinned to a station that no longer exists.` });
+        blocked.push({ taskId: unit.members[0].id, code: 'no_station', message: tr('{tasks} are pinned to a station that no longer exists.', { tasks: unit.members.map((member) => member.code).join('، ') }) });
         continue;
       }
       slot = { station: { ...home }, load: 0 };

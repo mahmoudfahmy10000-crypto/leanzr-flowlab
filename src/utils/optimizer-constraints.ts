@@ -94,7 +94,7 @@ export function stationRefusal(unit: Unit, station: Workstation, placed: Map<str
       return {
         taskId: member.id,
         code: 'side',
-        message: `${member.code} requires side ${member.side}, but ${station.code} is on side ${stSide}.`,
+        message: tr('{task} requires side {side}, but {station} is on side {stationSide}.', { task: member.code, side: member.side, station: station.code, stationSide: stSide }),
       };
     }
   }
@@ -105,7 +105,7 @@ export function stationRefusal(unit: Unit, station: Workstation, placed: Map<str
       return {
         taskId: member.id,
         code: 'capability',
-        message: `${member.code} requires equipment/utilities (${(member.requiredCapabilities ?? []).join(', ')}) not mounted on ${station.code}.`,
+        message: tr('{task} requires equipment or utilities ({needs}) not mounted on {station}.', { task: member.code, needs: (member.requiredCapabilities ?? []).join('، '), station: station.code }),
       };
     }
   }

@@ -105,13 +105,13 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
           </div>
           {submissionFailed && (
             <p role="alert" className="rounded-xl border border-rose-700 bg-rose-950/30 p-3 text-xs text-rose-200">
-              {saveError || 'The proposal could not be saved. Review the project validation or storage error and try again.'}
+              {t('The proposal could not be saved. Review the project validation or storage error and try again.')}
             </p>
           )}
           {/* Algorithm Selector */}
           <div>
             <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2 block">
-              1. Select Balancing Algorithm
+              1. {t('Select Balancing Algorithm')}
             </label>
             <div className="grid grid-cols-3 gap-3">
               <button
@@ -167,7 +167,7 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
           {/* Target Cycle Time Budget */}
           <div>
             <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2 block">
-              2. Target Cycle Time Limit
+              2. {t('Target Cycle Time Limit')}
             </label>
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -179,7 +179,7 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
                     : 'bg-slate-800/50 text-slate-400 border-slate-700 hover:text-slate-200'
                 }`}
               >
-                Customer Takt ({currentMetrics.taktTimeSeconds.toFixed(1)}s)
+                {t('Customer Takt ({seconds}s)', { seconds: currentMetrics.taktTimeSeconds.toFixed(1) })}
               </button>
               <button
                 type="button"
@@ -190,7 +190,7 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
                     : 'bg-slate-800/50 text-slate-400 border-slate-700 hover:text-slate-200'
                 }`}
               >
-                Target CT with Buffer ({currentMetrics.targetCycleTimeSeconds.toFixed(1)}s)
+                {t('Target CT with Buffer ({seconds}s)', { seconds: currentMetrics.targetCycleTimeSeconds.toFixed(1) })}
               </button>
               <div className="flex items-center gap-2">
                 <button

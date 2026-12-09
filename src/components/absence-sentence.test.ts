@@ -1,0 +1,95 @@
+/**
+ * The morning banner has to describe the station that is actually short. Marking one of two
+ * people off a staffed station used to print "ST-01 has nobody ... 288 units instead of 288":
+ * the station still had somebody and the line lost nothing.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { FlowProject } from '../types/flowlab.ts';
+import { withDefaults } from '../utils/project-defaults.ts';
+import { absencePlan } from '../utils/evaluate.ts';
+import { ar } from '../i18n/messages.ts';
+import { absenceSentence } from './AbsencePanel.tsx';
+
+const fill = (text: string, params?: Record<string, string | number>) =>
+  params ? text.replace(/\{(\w+)\}/g, (match, name) => (params[name] !== undefined ? String(params[name]) : match)) : text;
+
+const t = (key: string, params?: Record<string, string | number>) => fill(key, params);
+const tAr = (key: string, params?: Record<string, string | number>) => fill(ar[key] ?? key, params);
+
+const project = (overrides: Partial<FlowProject> = {}): FlowProject => withDefaults({
+  id: 'p1',
+  name: 'خط',
+  partNumber: 'P-1',
+  plantLocation: 'المصنع',
+  lastModified: '2026-12-09T00:00:00.000Z',
+  operatingParams: {
+    demandUnitsPerPeriod: 480, demandPeriodDays: 1, shiftsPerDay: 1, hoursPerShift: 8,
+    plannedDowntimeMinutesPerShift: 0, oeeTargetPercent: 100, targetBufferPercent: 0,
+  },
+  stations: [
+    { id: 'st-1', code: 'ST-01', name: 'قص', operatorCount: 2 },
+    { id: 'st-2', code: 'ST-02', name: 'لحام', operatorCount: 1 },
+  ],
+  tasks: [
+    { id: 't-1', code: 'OP-010', name: 'قص', duration: 40, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'moderate' },
+    { id: 't-2', code: 'OP-020', name: 'لحام', duration: 100, category: 'VA', predecessors: ['t-1'], assignedStationId: 'st-2', ergonomics: 'high' },
+  ],
+  skillLevels: [{ id: 'std', name: 'Standard', factor: 1 }],
+  workers: [
+    { id: 'w1', name: 'أحمد', stationLevels: { 'st-1': 'std' } },
+    { id: 'w2', name: 'محمد', stationLevels: { 'st-1': 'std' } },
+    { id: 'w3', name: 'سارة', stationLevels: { 'st-2': 'std' } },
+  ],
+  stationWorkers: { 'st-1': ['w1', 'w2'], 'st-2': ['w3'] },
+  models: [],
+  scenarios: [],
+  ...overrides,
+});
+
+test('one of two people off a staffed station is "one short", not "has nobody"', () => {
+  const result = absencePlan(project(), ['w1']);
+  const entry = result.plan.changes[0].uncovered[0];
+  assert.equal(entry.minLevel?.note, 'covered_by_existing', 'the person left on ST-01 still holds takt');
+  assert.equal(result.planUnitsPerShift, 288, 'planned output');
+  assert.equal(result.nowUnitsPerShift, 288, 'and nothing was lost');
+
+  const sentence = absenceSentence(result.plan, t);
+  assert.doesNotMatch(sentence, /has nobody/, 'the station is still staffed');
+  assert.doesNotMatch(sentence, /288 units instead of 288/, 'a comparison of equal numbers says nothing');
+  assert.match(sentence, /ST-01 is one short/);
+  assert.match(sentence, /still makes 288 units today/);
+});
+
+test('the same banner in Arabic names the station and claims no loss', () => {
+  const sentence = absenceSentence(absencePlan(project(), ['w1']).plan, tAr);
+  assert.match(sentence, /ST-01/);
+  assert.match(sentence, /ناقصة واحد/);
+  assert.doesNotMatch(sentence, /مفيهاش حد/, 'the station still has somebody on it');
+  assert.doesNotMatch(sentence, /[a-z]{4,}/i, `no English left in the Arabic sentence: ${sentence}`);
+});
+
+test('a station that really is empty says so, without a fake output comparison', () => {
+  const sentence = absenceSentence(absencePlan(project(), ['w1', 'w2']).plan, t);
+  assert.match(sentence, /ST-01 has nobody/);
+  assert.match(sentence, /cannot run as planned until somebody stands there/);
+  assert.doesNotMatch(sentence, /instead of/);
+});
+
+test('a real loss still quotes both numbers', () => {
+  const single = project({
+    stations: [{ id: 'st-1', code: 'ST-01', name: 'قص', operatorCount: 2 }],
+    tasks: [{ id: 't-1', code: 'OP-010', name: 'قص', duration: 100, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'moderate' }],
+    workers: [
+      { id: 'w1', name: 'أحمد', stationLevels: { 'st-1': 'std' } },
+      { id: 'w2', name: 'محمد', stationLevels: { 'st-1': 'std' } },
+    ],
+    stationWorkers: { 'st-1': ['w1', 'w2'] },
+  });
+  const result = absencePlan(single, ['w1']);
+  const sentence = absenceSentence(result.plan, t);
+  assert.ok((result.nowUnitsPerShift ?? 0) < (result.planUnitsPerShift ?? 0), 'this line does lose output');
+  assert.match(sentence, /ST-01 is one short/);
+  assert.match(sentence, /You need a Standard there\./);
+  assert.match(sentence, new RegExp(`${Math.floor(result.nowUnitsPerShift ?? 0)} units instead of ${Math.floor(result.planUnitsPerShift ?? 0)}`));
+});
