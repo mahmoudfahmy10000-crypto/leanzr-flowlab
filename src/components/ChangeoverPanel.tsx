@@ -27,6 +27,7 @@ export function ChangeoverPanel({
   // written until the engineer touches something.
   const settings = project.changeover ?? defaultChangeover(project);
   const { fromModelName, toModelName, fromOperators, toOperators, breakStartsAtMinute, pitCrewLeadStations } = settings;
+  const breakDurationMinutes = settings.breakDurationMinutes ?? 15;
 
   const patch = (next: Partial<ChangeoverSettings>) => {
     if (readOnly) return;
@@ -66,10 +67,11 @@ export function ChangeoverPanel({
       toOperators,
       smedStations: settings.smedStations,
       breakStartsAtMinute,
+      breakDurationMinutes,
       unitValue: project.costing?.pricePerUnit,
       pitCrewLeadStations,
     }),
-    [fromModelName, toModelName, project.stations, taktSeconds, fromOperators, toOperators, settings.smedStations, breakStartsAtMinute, project.costing?.pricePerUnit, pitCrewLeadStations],
+    [fromModelName, toModelName, project.stations, taktSeconds, fromOperators, toOperators, settings.smedStations, breakStartsAtMinute, breakDurationMinutes, project.costing?.pricePerUnit, pitCrewLeadStations],
   );
 
   const currency = project.costing?.currency ?? 'EGP';
@@ -99,6 +101,9 @@ export function ChangeoverPanel({
           </Field>
           <Field label="موعد البريك (دقيقة من الوردية)">
             <input type="number" min={10} className={inputClass} value={breakStartsAtMinute} disabled={readOnly} onChange={(e) => patch({ breakStartsAtMinute: Math.max(10, Number(e.target.value) || 180) })} />
+          </Field>
+          <Field label="مدة البريك (دقيقة)">
+            <input type="number" min={1} className={inputClass} value={breakDurationMinutes} disabled={readOnly} onChange={(e) => patch({ breakDurationMinutes: Math.max(1, Number(e.target.value) || 15) })} />
           </Field>
           <Field label="تقدّم فريق التحضير (محطات)">
             <input type="number" min={1} max={10} className={inputClass} value={pitCrewLeadStations} disabled={readOnly} onChange={(e) => patch({ pitCrewLeadStations: Math.max(1, Number(e.target.value) || 3) })} />

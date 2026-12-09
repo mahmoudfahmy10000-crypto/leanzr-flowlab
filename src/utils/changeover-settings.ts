@@ -10,7 +10,7 @@
 import type { ChangeoverSettings, ChangeoverSmedStation, FlowProject } from '../types/flowlab.ts';
 
 /** The values the tab opens with when nobody has set anything: a shift break at three hours, two stations of lead. */
-export const CHANGEOVER_DEFAULTS = { breakStartsAtMinute: 180, pitCrewLeadStations: 3 } as const;
+export const CHANGEOVER_DEFAULTS = { breakStartsAtMinute: 180, breakDurationMinutes: 15, pitCrewLeadStations: 3 } as const;
 
 const DEFAULT_SMED: Omit<ChangeoverSmedStation, 'stationId' | 'fixtureNote'> = { internalSetupSec: 180, externalSetupSec: 300 };
 
@@ -42,6 +42,7 @@ export function defaultChangeover(project: FlowProject): ChangeoverSettings {
     fromOperators: totalOperators,
     toOperators: Math.max(1, Math.round(totalOperators * 0.5)),
     breakStartsAtMinute: CHANGEOVER_DEFAULTS.breakStartsAtMinute,
+    breakDurationMinutes: CHANGEOVER_DEFAULTS.breakDurationMinutes,
     pitCrewLeadStations: CHANGEOVER_DEFAULTS.pitCrewLeadStations,
     smedStations,
   };
@@ -77,6 +78,7 @@ export function pruneChangeover(settings: ChangeoverSettings, project: FlowProje
     fromOperators: wholeNumber(settings.fromOperators, 1, 1),
     toOperators: wholeNumber(settings.toOperators, 1, 1),
     breakStartsAtMinute: wholeNumber(settings.breakStartsAtMinute, CHANGEOVER_DEFAULTS.breakStartsAtMinute, 10),
+    breakDurationMinutes: wholeNumber(settings.breakDurationMinutes ?? CHANGEOVER_DEFAULTS.breakDurationMinutes, CHANGEOVER_DEFAULTS.breakDurationMinutes, 1),
     pitCrewLeadStations: wholeNumber(settings.pitCrewLeadStations, CHANGEOVER_DEFAULTS.pitCrewLeadStations, 1),
     smedStations,
   };

@@ -173,9 +173,17 @@ function runPacking(tasks: Task[], target: number, existingStations: Workstation
     if (!eligible.length) break; // Defensive: the shared DAG validator should already exclude this case.
     let chosenUnit: Unit | null = null;
     let chosenSlot: { station: Workstation; load: number } | null = null;
-    for (const slot of slots) {
+    const stationIndex = (stationId: string | undefined) => (stationId ? slots.findIndex((entry) => entry.station.id === stationId) : -1);
+    // A unit may only stand on a station at or after every station its predecessors stand on,
+    // so a proposal never puts a step ahead of the step that feeds it.
+    const precedenceFits = (unit: Unit, index: number) => unit.predecessors.every((id) => {
+      const at = stationIndex(placedTaskStation.get(id));
+      return at >= 0 && at <= index;
+    });
+    for (const [index, slot] of slots.entries()) {
       for (const unit of eligible) {
         if (slot.load + unit.duration > target) continue;
+        if (!precedenceFits(unit, index)) continue;
         if (stationRefusal(unit, slot.station, placedTaskStation, tasks)) continue;
         chosenUnit = unit;
         chosenSlot = slot;

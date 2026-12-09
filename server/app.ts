@@ -262,6 +262,9 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
 
   // ---------------------------------------------------------------- projects
   const projectRow = 'id, name, part_number, plant_location, data, revision, archived, created_by, updated_by, updated_at';
+  // A list row carries what a list shows. The line's data is fetched when the line is opened, so a
+  // hundred lines cannot weigh the list down.
+  const projectListRow = 'id, name, part_number, plant_location, revision, archived, created_by, updated_by, updated_at';
 
   /**
    * A line this person may open, and what they may do with it: one from their own factory, or one
@@ -281,14 +284,14 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   app.get('/api/projects', async (request, reply) => {
     const session = await requireSession(request, reply);
     if (!session) return;
-    const rows = await scoped(session.orgId, `SELECT ${projectRow} FROM projects WHERE org_id = $1 AND archived = false ORDER BY updated_at DESC`);
+    const rows = await scoped(session.orgId, `SELECT ${projectListRow} FROM projects WHERE org_id = $1 AND archived = false ORDER BY updated_at DESC`);
     // What this person may do with each line, decided by the server: a viewer's screen must not
     // have to guess, and must not guess "write".
     const access = canWrite(session.role) ? 'write' : 'read';
     // Lines from other factories that were shared with this person, marked as shared so the
     // screen can say where they came from.
     const shared = await db.query<Record<string, unknown>>(
-      `SELECT ${projectRow.split(', ').map((column) => `p.${column}`).join(', ')}, s.access
+      `SELECT ${projectListRow.split(', ').map((column) => `p.${column}`).join(', ')}, s.access
        FROM project_shares s JOIN projects p ON p.id = s.project_id
        WHERE s.user_id = $1 AND p.archived = false ORDER BY p.updated_at DESC`, [session.userId]);
     return {

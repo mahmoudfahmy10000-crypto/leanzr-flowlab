@@ -279,6 +279,8 @@ export interface ChangeoverSettings {
   fromOperators: number;
   toOperators: number;
   breakStartsAtMinute: number;
+  /** Break length in minutes. Without it the break-aligned changeover cannot know if it fits. */
+  breakDurationMinutes?: number;
   pitCrewLeadStations: number;
   smedStations: ChangeoverSmedStation[];
 }

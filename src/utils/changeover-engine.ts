@@ -29,6 +29,8 @@ export interface ChangeoverPlanInput {
   smedStations: SmedStationConfig[];
   /** Minutes from shift start when scheduled break occurs (used for Break-Aligned Wave). */
   breakStartsAtMinute?: number;
+  /** How long the break lasts. The heaviest setup can only hide inside it if it fits. */
+  breakDurationMinutes?: number;
   /** Optional selling price / unit value for financial loss comparison. */
   unitValue?: number;
   /** How many stations ahead the 2-person SMED Pit-Crew preps racks/fixtures. */
@@ -172,7 +174,12 @@ export function buildChangeoverPlan(input: ChangeoverPlanInput): ChangeoverPlanR
   const heaviestPos = heaviest ? heaviest.position : Math.max(1, Math.ceil(n / 2));
   const travelToHeaviestMin = ((heaviestPos - 1) * takt) / 60;
   const recommendedLastUnitMinute = Math.max(0, Number((breakMin - travelToHeaviestMin).toFixed(1)));
-  const breakSec = secondInternalSec; // heaviest happens inside break, only 2nd heaviest (if any) causes micro-pause
+  // The heaviest setup only hides inside the break if the break is long enough; anything past
+  // the end of the break stops the line and is charged as lost time.
+  const breakWindowSec = (typeof input.breakDurationMinutes === 'number' && input.breakDurationMinutes > 0
+    ? input.breakDurationMinutes : 15) * 60;
+  const breakOverflowSec = Math.max(0, maxInternalSec - breakWindowSec);
+  const breakSec = breakOverflowSec + secondInternalSec;
   const breakMinLost = Number((breakSec / 60).toFixed(1));
   const breakUnits = Math.ceil(breakSec / takt);
 

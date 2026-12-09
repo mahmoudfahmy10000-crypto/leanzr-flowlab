@@ -8,7 +8,7 @@ import { VerifyEmailPage } from './pages/VerifyEmailPage.tsx';
 import { api, type OrgInfo, type SessionUser } from './api.ts';
 import { I18nProvider } from './i18n/index.tsx';
 import { navigate, useRoute } from './router.ts';
-import { lastProject } from './utils/last-project.ts';
+import { claimLastProject, lastProject } from './utils/last-project.ts';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { ProjectsPage } from './pages/ProjectsPage.tsx';
 import { ChangePasswordPage } from './pages/ChangePasswordPage.tsx';
@@ -37,16 +37,18 @@ function AppInner() {
 
   // A returning user lands on the line he works on, not on a list to click through.
   useEffect(() => {
+    if (session.status !== 'ready' || !session.user) return;
     const raw = window.location.hash.replace(/^#/, '');
     if (raw && raw !== '/') return;
-    const last = lastProject();
+    const last = lastProject(session.user.id);
     navigate(last ? `/p/${last}` : '/projects');
-  }, []);
+  }, [session.status, session.user?.id]);
 
   const refresh = useCallback(async () => {
     try {
       const result = await api.me();
       claimStorageFor(result.user.id);
+      claimLastProject(result.user.id);
       setSession({ status: 'ready', user: result.user, org: result.org });
     } catch {
       setSession({ status: 'anon', user: null, org: null });

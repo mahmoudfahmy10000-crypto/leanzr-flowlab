@@ -15,6 +15,11 @@ export function ModelsPanel({ project, readOnly, onChange }: {
   const evaluation = evaluateProject(project);
   const mix = evaluation.mix;
   const takt = evaluation.metrics.taktTimeSeconds > 0 ? evaluation.metrics.taktTimeSeconds : null;
+  // Capacity is governed by the busiest station's weighted load, not by the average of the
+  // models' own bottlenecks: two models can peak on different stations.
+  const availableSeconds = evaluation.metrics.availableTimeSecondsPerDay;
+  const peakCapacity = mix && mix.peakWeightedSeconds > 0 && availableSeconds > 0
+    ? Math.floor(availableSeconds / mix.peakWeightedSeconds) : null;
 
   const set = (next: ProductModel[]) => onChange({ ...project, models: next });
   const patch = (id: string, change: Partial<ProductModel>) =>
@@ -66,11 +71,12 @@ export function ModelsPanel({ project, readOnly, onChange }: {
           {mix.flags.includes('unknown_task_time') && (
             <Banner tone="warn">{t('A task has no recorded time for one of the models. Its shared time is used, and that is shown here rather than hidden.')}</Banner>
           )}
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-4">
             {[
-              { label: t('Weighted average cycle'), value: `${formatNumber(mix.weightedCycle, 1)}s` },
+              { label: t("Average of the models' own bottlenecks"), value: `${formatNumber(mix.weightedCycle, 1)}s` },
               { label: t('Peak station'), value: mix.peakStationCode ?? '—' },
               { label: t('Peak weighted load'), value: `${formatNumber(mix.peakWeightedSeconds, 1)}s` },
+              { label: t('Units per shift at the peak load'), value: peakCapacity === null ? '—' : formatNumber(peakCapacity, 0) },
             ].map((card) => (
               <div key={card.label} className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
                 <div className="text-xs text-slate-400">{card.label}</div>

@@ -1,4 +1,5 @@
 import type { FlowProject, Task } from '../types/flowlab.ts';
+import { tr } from '../i18n/index.tsx';
 
 export interface ValidationIssue {
   code: string;
@@ -391,10 +392,10 @@ export function validateLineModel(stations: unknown, tasks: unknown): Validation
       checkPositive(task.duration, `${path}.duration`, issues);
       checkOptionalText(task, 'description', path, issues);
       if (!['VA', 'NVAR', 'NVA'].includes(task.category as string)) {
-        add(issues, 'task.category', `${path}.category`, 'Task category must be VA, NVAR, or NVA.');
+        add(issues, 'task.category', `${path}.category`, tr('Task category must be VA, NVAR, or NVA.'));
       }
       if (!['low', 'moderate', 'high'].includes(task.ergonomics as string)) {
-        add(issues, 'task.ergonomics', `${path}.ergonomics`, 'Task ergonomics must be low, moderate, or high.');
+        add(issues, 'task.ergonomics', `${path}.ergonomics`, tr('Task ergonomics must be low, moderate, or high.'));
       }
       if (task.assignedStationId !== null && !isText(task.assignedStationId)) {
         add(issues, 'shape.station_assignment', `${path}.assignedStationId`, 'Task assignment must be a station ID or null for backlog.');

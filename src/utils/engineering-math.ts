@@ -164,8 +164,12 @@ export function calculateLineMetrics(
   if (bottleneckCycleTime > taktTimeSeconds) reasons.push({code:'OVER_TAKT',status:'infeasible',message:tr('Bottleneck {cycle}s exceeds customer takt {takt}s. Reduce work or revise the operating plan.', { cycle: bottleneckCycleTime.toFixed(1), takt: taktTimeSeconds.toFixed(1) })});
   const status = (['invalid', 'incomplete', 'unsupported', 'infeasible'] as const).find(candidate => reasons.some(reason => reason.status === candidate)) ?? 'valid';
   // Divide before multiplying to keep representable percentage outputs finite.
-  const efficiency = bottleneckCycleTime > 0 && actualOperatorsCount > 0
-    ? Math.min(100, allocatedWorkContentSeconds / bottleneckCycleTime / actualOperatorsCount * 100) : 0;
+  // The denominator is the crew actually standing on the stations (people-equivalents when levels
+  // are recorded), the same people the station cycles were computed with. A short-staffed day
+  // must not be measured against the crew the line was designed for.
+  const staffedOperators = raw.reduce((total, entry) => total + entry.stationOperators, 0);
+  const efficiency = bottleneckCycleTime > 0 && staffedOperators > 0
+    ? Math.min(100, allocatedWorkContentSeconds / bottleneckCycleTime / staffedOperators * 100) : 0;
   return {
     assessment: {status, reasons, assumptions:[...ENGINEERING_ASSUMPTIONS]},
     availableTimeSecondsPerDay, availableTimeSecondsPerPeriod, taktTimeSeconds, targetCycleTimeSeconds,

@@ -99,7 +99,14 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
         <div className="p-6 overflow-y-auto space-y-6">
           <div role="status" className={`p-3 rounded-xl border text-xs ${canApply ? 'border-cyan-700 bg-cyan-950/30 text-cyan-200' : 'border-amber-700 bg-amber-950/30 text-amber-200'}`}>
             <p className="font-semibold">{t('Proposal status:')} {t(optimizationResult.assessment.status)}; {t('project evaluation:')} {t(optimizedMetrics.assessment.status)}</p>
-            {reasons.length > 0 && <ul className="mt-2 list-disc pl-4 space-y-1">{reasons.map((reason, index) => <li key={`${reason.code}-${index}`}>{reason.message}</li>)}</ul>}
+            {reasons.length > 0 && (
+              <ul className="mt-2 list-disc pl-4 space-y-1">
+                {reasons.slice(0, 5).map((reason, index) => <li key={`${reason.code}-${index}`}>{reason.message}</li>)}
+                {reasons.length > 5 && (
+                  <li className="list-none text-slate-400">{t('and {count} more like it', { count: reasons.length - 5 })}</li>
+                )}
+              </ul>
+            )}
             <p className="mt-2">{t('Sequential station loads are used without dividing by operator count. These heuristics do not prove a global optimum or model machine/operator schedules.')}</p>
             {!canApply && <p className="mt-2">{t('Resolve the listed issues before saving or applying this proposal.')}</p>}
           </div>
