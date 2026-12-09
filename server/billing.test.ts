@@ -193,7 +193,10 @@ test('a Pro factory whose status still says trialing keeps writing after the sig
 
     const billing = await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie } });
     assert.equal(billing.statusCode, 200, billing.body);
-    assert.equal(JSON.parse(billing.body).trialExpired, false, 'the billing screen must not call a Pro factory expired');
+    const state = JSON.parse(billing.body);
+    assert.equal(state.trialExpired, false, 'the billing screen must not call a Pro factory expired');
+    assert.equal(state.trialEnds, null, 'and must not show it a trial end date');
+    assert.equal(state.trialDaysLeft, 0, 'nor a countdown');
   } finally {
     await app.close();
   }

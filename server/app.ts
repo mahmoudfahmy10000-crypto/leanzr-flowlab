@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
 import {
-  BillingError, planForPrice, planForSubscription, stripeGateway, trialEndsAt, trialExpired, TRIAL_DAYS,
+  BillingError, onTrialClock, planForPrice, planForSubscription, stripeGateway, trialEndsAt, trialExpired, TRIAL_DAYS,
   type BillingGateway, type PlanId, type SubscriptionStatus,
 } from './billing.ts';
 import fastifyStatic from '@fastify/static';
@@ -743,7 +743,8 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const members = (await db.query<{ count: string }>('SELECT count(*)::text AS count FROM memberships WHERE org_id = $1 AND disabled_at IS NULL', [session.orgId])).rows[0];
     const plan = org?.plan ?? 'trial';
     const status = org?.subscription_status ?? 'trialing';
-    const trialEnd = org ? trialEndsAt(org.created_at, trialDays) : null;
+    // A paid factory is not on a trial, so the screen must not show it a trial end date or a countdown.
+    const trialEnd = org && onTrialClock(plan) ? trialEndsAt(org.created_at, trialDays) : null;
     const expired = org ? trialExpired({ plan, status, createdAt: org.created_at, days: trialDays }) : false;
     return {
       plan,

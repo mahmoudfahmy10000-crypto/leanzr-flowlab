@@ -103,6 +103,9 @@ export const trialEndsAt = (createdAt: string, days = TRIAL_DAYS) =>
 /** Plans a factory pays for. Their access is not on the signup clock. */
 const PAID_PLANS = new Set(['starter', 'pro']);
 
+/** Is this factory on our signup trial at all? A paid plan is not, whatever its status says. */
+export const onTrialClock = (plan: string) => !PAID_PLANS.has(plan);
+
 /**
  * A trial that has run out stops writes. It never hides or deletes anything.
  *
@@ -113,7 +116,7 @@ const PAID_PLANS = new Set(['starter', 'pro']);
  */
 export function trialExpired(input: { plan: string; status: string; createdAt: string; now?: Date; days?: number }): boolean {
   if (input.status !== 'trialing') return false;
-  if (PAID_PLANS.has(input.plan)) return false;
+  if (!onTrialClock(input.plan)) return false;
   const ends = new Date(trialEndsAt(input.createdAt, input.days));
   return (input.now ?? new Date()).getTime() > ends.getTime();
 }
