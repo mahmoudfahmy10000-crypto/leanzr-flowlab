@@ -10,6 +10,7 @@ import {
   type BillingGateway, type PlanId, type SubscriptionStatus,
 } from './billing.ts';
 import fastifyStatic from '@fastify/static';
+import { resolve } from 'node:path';
 import rateLimit from '@fastify/rate-limit';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createDb, migrate, newId, tenantQuery, withOrgLock, type Db } from './db/index.ts';
@@ -863,7 +864,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   });
 
   // One container can serve the built site next to the API. Off in tests.
-  const siteDir = options.siteDir ?? process.env.SITE_DIR;
+  // A relative path is resolved against the working directory: the documented command
+  // (SITE_DIR=./dist-site npm run api) used to hand Fastify a relative root and crash on boot.
+  const configuredSiteDir = options.siteDir ?? process.env.SITE_DIR;
+  const siteDir = configuredSiteDir ? resolve(configuredSiteDir) : undefined;
   if (siteDir) {
     await app.register(fastifyStatic, { root: siteDir, prefix: '/' });
     app.setNotFoundHandler((request, reply) => {

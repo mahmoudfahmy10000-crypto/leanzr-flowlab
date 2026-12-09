@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { FlowProject } from '../types/flowlab.ts';
 import { useProject } from '../hooks/useProject.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { formatLongDate, formatShortTime } from '../utils/dates.ts';
 import { Banner, buttonClass, ghostButtonClass, LanguageToggle, Spinner } from '../components/Shell.tsx';
 import { absencePlan, evaluateProject } from '../utils/evaluate.ts';
 import { absenceSentence } from '../components/AbsencePanel.tsx';
@@ -13,7 +14,7 @@ import { navigate } from '../router.ts';
 import { rememberProject } from '../utils/last-project.ts';
 
 export function MorningPage({ projectId, onSignOut }: { projectId: string; onSignOut: () => void }) {
-  const { t, formatNumber } = useI18n();
+  const { t, formatNumber, locale } = useI18n();
   useEffect(() => { rememberProject(projectId); }, [projectId]);
   const { state, load, save } = useProject(projectId);
   const [absentDraft, setAbsentDraft] = useState<string[] | null>(null);
@@ -63,7 +64,7 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
     overtimeMinutes: recoveryMinutes,
     bottleneckCode: plan.after.bottleneckCode,
   });
-  const headline = `${project.name} — ${new Date().toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' })}`;
+  const headline = `${project.name} — ${formatLongDate(new Date(), locale)}`;
 
   const rows: SheetRow[] = plan.after.stations.map((station) => ({
     code: station.code,
@@ -87,11 +88,11 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
           <div>
             <div className="text-lg font-bold">{project.name}</div>
             <div className="text-xs text-slate-400">
-              {new Date().toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' })}
-              {state.offline && <> · {t('Showing the last plan saved on this device')} ({state.cachedAt ? new Date(state.cachedAt).toLocaleTimeString() : '—'})</>}
+              {formatLongDate(new Date(), locale)}
+              {state.offline && <> · {t('Showing the last plan saved on this device')} ({state.cachedAt ? formatShortTime(new Date(state.cachedAt), locale) : '—'})</>}
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <LanguageToggle />
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/board`)}>{t('Line board')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/skills`)}>{t('Skill matrix')}</button>

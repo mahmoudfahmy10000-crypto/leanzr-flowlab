@@ -40,7 +40,7 @@ cp .env.example .env          # then edit JWT_SECRET (openssl rand -base64 48)
 npm run db:migrate            # creates the schema
 npm run db:seed               # one demo organisation and line, optional
 npm run site                  # builds the SPA into dist-site/
-SITE_DIR=./dist-site npm run api
+SITE_DIR="$(pwd)/dist-site" npm run api
 ```
 
 The app is then on http://localhost:8787. With `DATABASE_URL` left empty the API runs on PGlite
