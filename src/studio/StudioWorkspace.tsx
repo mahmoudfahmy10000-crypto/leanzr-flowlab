@@ -330,6 +330,7 @@ export function StudioWorkspace({
         models={project.models ?? []}
         stationPeople={stationPeopleFor(project)}
         roster={crewRosterFor(project)}
+        costing={project.costing}
         onApplyOptimization={applyOptimization}
         saveError={saveError}
         onSaveAsScenario={(name, stations, tasks) => {

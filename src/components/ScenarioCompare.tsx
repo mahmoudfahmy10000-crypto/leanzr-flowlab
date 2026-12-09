@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { FlowProject, Scenario, LineCalculations } from '../types/flowlab.ts';
 import { calculateLineMetrics } from '../utils/engineering-math.ts';
 import { stationPeopleFor } from '../utils/evaluate.ts';
+import { candidateEconomics } from '../utils/candidate-economics.ts';
 import {
   GitCompare,
   Plus,
@@ -49,7 +50,7 @@ export const ScenarioCompare: React.FC<ScenarioCompareProps> = ({
   onCreateScenario,
   onDeleteScenario,
 }) => {
-  const { t } = useI18n();
+  const { t, formatNumber, formatMoney } = useI18n();
   const [newScenarioName, setNewScenarioName] = useState('');
   const [newScenarioDesc, setNewScenarioDesc] = useState('');
   const [isCreating, setIsCreating] = useState(false);
@@ -70,6 +71,36 @@ export const ScenarioCompare: React.FC<ScenarioCompareProps> = ({
       };
     });
   }, [project.scenarios]);
+
+  // Money beside output: every candidate measured the same way, by the engine's capacity and cost
+  // layers, so a scenario that looks better on stations can be read against what it costs a month.
+  const economicsRows = React.useMemo(() => {
+    const rows = [{
+      id: 'current',
+      name: t('Current Active Workspace'),
+      economics: candidateEconomics({
+        stations: project.stations,
+        tasks: project.tasks,
+        operatingParams: project.operatingParams,
+        costing: project.costing,
+        people: stationPeopleFor(project),
+      }),
+    }];
+    for (const { scenario } of evaluatedScenarios) {
+      rows.push({
+        id: scenario.id,
+        name: scenario.name,
+        economics: candidateEconomics({
+          stations: scenario.stations,
+          tasks: scenario.tasks,
+          operatingParams: scenario.operatingParams,
+          costing: project.costing,
+          people: stationPeopleFor({ ...project, stations: scenario.stations, tasks: scenario.tasks }),
+        }),
+      });
+    }
+    return rows;
+  }, [project, evaluatedScenarios, t]);
 
   const handleSaveCurrentAsScenario = (e: React.FormEvent) => {
     e.preventDefault();
@@ -277,6 +308,45 @@ export const ScenarioCompare: React.FC<ScenarioCompareProps> = ({
             )}
           </tbody>
         </table>
+      </div>
+
+      {/* Money beside output */}
+      <div className="border-t border-slate-800 pt-4">
+        <h3 className="text-sm font-semibold text-white">{t('Cost a month against output a shift')}</h3>
+        <p className="mt-0.5 text-[11px] text-slate-400">
+          {t('Every row is measured by the engine: the pieces one shift really makes after OEE, and labour for the recorded working days at the recorded rate. A dash means the input is not recorded, never zero.')}
+        </p>
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full text-xs [&_td]:px-3 [&_th]:px-3">
+            <thead>
+              <tr className="border-b border-slate-800 text-slate-400 [&_th]:whitespace-nowrap [&_th]:py-2 [&_th]:text-start [&_th]:font-medium">
+                <th className="min-w-[180px]">{t('Configuration')}</th>
+                <th>{t('Stations')}</th>
+                <th>{t('People')}</th>
+                <th>{t('Output a shift')}</th>
+                <th>{t('Output a month')}</th>
+                <th>{t('Cost a month')}</th>
+                <th>{t('Cost a unit')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {economicsRows.map((row) => (
+                <tr key={row.id} className={row.id === 'current' ? 'bg-cyan-950/20 text-white' : 'text-slate-200'}>
+                  <td className="py-2 font-semibold">{row.name}</td>
+                  <td className="py-2 font-mono">{formatNumber(row.economics.stations, 0)}</td>
+                  <td className="py-2 font-mono">{formatNumber(row.economics.operators, 0)}</td>
+                  <td className="py-2 font-mono">{formatNumber(row.economics.outputPerShift, 0)}</td>
+                  <td className="py-2 font-mono">{formatNumber(row.economics.outputPerMonth, 0)}</td>
+                  <td className="py-2 font-mono">{formatMoney(row.economics.labourCostPerMonth, 0, row.economics.currency)}</td>
+                  <td className="py-2 font-mono">{formatMoney(row.economics.costPerUnit, 2, row.economics.currency)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {economicsRows.some((row) => row.economics.flags.includes('missing_labour_rate')) && (
+          <p className="mt-2 text-[11px] text-amber-300">{t('Enter the labour rate in the money tab to see what each candidate costs a month.')}</p>
+        )}
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ import {
   LineCalculations,
   OperatingParameters,
   ProductModel,
+  CostingSettings,
 } from '../types/flowlab.ts';
 import {
   runRPWOptimization,
@@ -22,6 +23,7 @@ import {
   OptimizationResult,
 } from '../utils/line-balancing-optimizer.ts';
 import { calculateLineMetrics } from '../utils/engineering-math.ts';
+import { candidateEconomics, type CandidateEconomics } from '../utils/candidate-economics.ts';
 import { Modal } from './Modal.tsx';
 import { Banner, ghostButtonClass } from './Shell.tsx';
 import { CheckCircle2, ShieldCheck, TrendingUp } from 'lucide-react';
@@ -46,6 +48,8 @@ interface OptimizerModalProps {
   stationPeople?: Record<string, number>;
   /** Who stands where and what level they hold: with a crew recorded, an absence is covered. */
   roster?: CrewRoster | null;
+  /** The money settings, so a candidate can show what it costs a month beside what it makes a shift. */
+  costing?: CostingSettings;
 }
 
 export const OptimizerModal: React.FC<OptimizerModalProps> = ({
@@ -62,8 +66,9 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
   models = [],
   stationPeople = {},
   roster = null,
+  costing,
 }) => {
-  const { t, formatNumber, locale } = useI18n();
+  const { t, formatNumber, formatMoney, locale } = useI18n();
   const mixContext = React.useMemo(() => ({ models, stationPeople, roster }), [models, stationPeople, roster]);
   const [submissionFailed, setSubmissionFailed] = useState(false);
   const [algorithm, setAlgorithm] = useState<'rpw' | 'lpt' | 'leveling' | 'robust'>(initialAlgorithm);
@@ -94,6 +99,23 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
       ?? robustResult.candidates[0]
       ?? null;
   }, [robustResult, robustPick]);
+  // What each candidate makes in a shift and costs in a month, from the engine's own capacity and
+  // money layers. A candidate the engine refuses carries a dash instead of an invented figure.
+  const robustEconomics = React.useMemo(() => {
+    const map: Partial<Record<RobustCandidate['label'], CandidateEconomics>> = {};
+    if (!robustResult) return map;
+    for (const candidate of robustResult.candidates) {
+      map[candidate.label] = candidateEconomics({
+        stations: candidate.result.stations,
+        tasks: candidate.result.tasks,
+        operatingParams: params,
+        costing,
+        people: stationPeople,
+      });
+    }
+    return map;
+  }, [robustResult, params, costing, stationPeople]);
+
   const robustLabelText = (label: RobustCandidate['label']): string => {
     if (label === 'rpw') return t('Ranked Positional Weight');
     if (label === 'lpt') return t('Longest Processing Time');
@@ -449,6 +471,8 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
                       <th className="text-start font-medium">{t('1 out')}</th>
                       <th className="text-start font-medium">{t('2 out')}</th>
                       <th className="text-start font-medium">{t('Stops')}</th>
+                      <th className="text-start font-medium">{t('Output a shift')}</th>
+                      <th className="text-start font-medium">{t('Cost a month')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -477,6 +501,10 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
                           <td className="py-1 font-mono">{formatNumber(one?.meanOutputPerHour ?? null, 1)}</td>
                           <td className="py-1 font-mono">{formatNumber(deepest?.meanOutputPerHour ?? null, 1)}</td>
                           <td className="py-1 font-mono">{formatNumber(deepest?.stoppedScenarioCount ?? null, 0)}</td>
+                          <td className="py-1 font-mono">{formatNumber(robustEconomics[candidate.label]?.outputPerShift ?? null, 0)}</td>
+                          <td className="py-1 font-mono">
+                            {formatMoney(robustEconomics[candidate.label]?.labourCostPerMonth ?? null, 0, robustEconomics[candidate.label]?.currency)}
+                          </td>
                         </tr>
                       );
                     })}
@@ -485,6 +513,9 @@ export const OptimizerModal: React.FC<OptimizerModalProps> = ({
               </div>
               <p className="mt-2 text-[11px] text-slate-400">
                 {t('Output is units an hour at the bottleneck. The 1 out and 2 out columns are the average over every way that many people can be missing; Stops counts the cases where a station is left with nobody.')}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-400">
+                {t('Output a shift is the OEE-adjusted day split by the shift count; cost a month is labour at the recorded rate for the recorded working days. A dash means the rate or the headcount is not recorded.')}
               </p>
               {deepestLevel && deepestWorst && (
                 deepestWorst.stoppedStations.length > 0 ? (
