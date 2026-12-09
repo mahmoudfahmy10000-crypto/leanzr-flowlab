@@ -3,7 +3,7 @@ import React, { useRef, useState } from 'react';
 import type { FlowProject, Task } from '../types/flowlab.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { Banner, buttonClass, ghostButtonClass } from './Shell.tsx';
-import { downloadFile, exportTasksToCSV, parseTasksCSV, taskImportTemplate } from '../utils/export-import.ts';
+import { downloadFile, exportTasksToCSV, parseTasksCSV, parseTasksWorkbook, taskImportTemplate } from '../utils/export-import.ts';
 
 export function ImportPanel({ project, readOnly, onApply }: {
   project: FlowProject;
@@ -22,7 +22,11 @@ export function ImportPanel({ project, readOnly, onApply }: {
     if (!file) return;
     setFileName(file.name);
     setParsed(null);
-    const result = parseTasksCSV(await file.text(), project.stations ?? []);
+    // An .xlsx is read as a workbook; anything else is read as CSV. Both land in the same
+    // validator, so a row that is wrong is reported the same way whichever file it came from.
+    const result = file.name.toLowerCase().endsWith('.xlsx')
+      ? await parseTasksWorkbook(new Uint8Array(await file.arrayBuffer()), project.stations ?? [])
+      : parseTasksCSV(await file.text(), project.stations ?? []);
     setErrors(result.errors);
     if (!result.errors.length) setParsed(result.tasks);
   };
@@ -45,19 +49,19 @@ export function ImportPanel({ project, readOnly, onApply }: {
       <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
         <h2 className="text-sm font-semibold">{t('Import tasks from Excel or CSV')}</h2>
         <p className="mt-1 text-xs text-slate-400">
-          {t('Columns: Code, Name, Duration_s, Category, Station_Code, Predecessors, Ergonomics, Description, Required_Skills, Tools_And_Fixtures, Kind, Fixed, Zone, Apart_From. Save the sheet as CSV and import it here.')}
+          {t('Columns: Code, Name, Duration_s, Category, Station_Code, Predecessors, Ergonomics, Description, Required_Skills, Tools_And_Fixtures, Kind, Fixed, Zone, Apart_From. Import the sheet as .xlsx or save it as CSV; either way every wrong row is named before anything is imported.')}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" className={buttonClass} onClick={() => downloadFile(taskImportTemplate(), 'leanzr-tasks-template.csv', 'text/csv;charset=utf-8')}>
             {t('Download the template')}
           </button>
           <button type="button" className={ghostButtonClass} disabled={readOnly} onClick={() => fileInput.current?.click()}>
-            {t('Choose a CSV file')}
+            {t('Choose an Excel or CSV file')}
           </button>
           <button type="button" className={ghostButtonClass} onClick={() => downloadFile(exportTasksToCSV(project.tasks, project.stations), `${project.name || 'line'}-tasks.csv`, 'text/csv;charset=utf-8')}>
             {t('Export the current tasks')}
           </button>
-          <input ref={fileInput} type="file" accept=".csv,text/csv" className="hidden" onChange={read} />
+          <input ref={fileInput} type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={read} />
         </div>
         {fileName && <p className="mt-2 text-xs text-slate-400">{fileName}</p>}
       </section>

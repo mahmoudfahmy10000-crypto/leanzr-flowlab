@@ -1,6 +1,7 @@
 /** File imports are parsed and validated completely before a caller can commit them. */
 import type { Task, Workstation, TaskCategory, ErgonomicRating } from '../types/flowlab.ts';
 import { validateLineModel, validateProject } from './project-validation.ts';
+import { readXlsx, type ReadCell } from './xlsx-read.ts';
 
 const CSV_HEADERS = ['Code', 'Name', 'Duration_s', 'Category', 'Station_Code', 'Predecessors', 'Ergonomics', 'Description', 'Required_Skills', 'Tools_And_Fixtures', 'Kind', 'Fixed', 'Zone', 'Apart_From'];
 
@@ -222,4 +223,28 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[]):
   }
   if (!errors.length) errors.push(...validateLineModel(existingStations, tasks).map(issue => `${issue.path}: ${issue.message}`));
   return { tasks: errors.length ? [] : tasks, errors };
+}
+
+/** A sheet as CSV text, so a workbook goes through exactly the validation a CSV file goes through. */
+function sheetToCSV(rows: ReadCell[][]): string {
+  return rows.map((row) => row.map((cell) => escapeCSV(cell === null ? '' : cell)).join(',')).join('\r\n');
+}
+
+/**
+ * Import tasks from an .xlsx file. Nothing is committed here: the rows are read, turned into the
+ * same grid the CSV importer validates, and every problem comes back per row. A file that cannot
+ * be read is refused with a sentence, not a stack trace.
+ */
+export async function parseTasksWorkbook(bytes: Uint8Array, existingStations: Workstation[]): Promise<{ tasks: Task[]; errors: string[] }> {
+  let sheets;
+  try {
+    sheets = await readXlsx(bytes);
+  } catch {
+    return { tasks: [], errors: ['That file is not a readable Excel workbook. Save the sheet as .xlsx or .csv and try again.'] };
+  }
+  const sheet = sheets.find((candidate) => candidate.rows.length > 1) ?? sheets[0];
+  if (!sheet || sheet.rows.length < 2) {
+    return { tasks: [], errors: [`The sheet "${sheet?.name ?? ''}" has no rows under its header.`] };
+  }
+  return parseTasksCSV(sheetToCSV(sheet.rows), existingStations);
 }
