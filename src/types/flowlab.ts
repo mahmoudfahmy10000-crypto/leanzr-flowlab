@@ -38,6 +38,8 @@ export interface ProductModel {
   id: string;
   name: string;
   mixPercent: number;
+  /** Minutes the line needs to switch *into* this model. The first model of a run pays none. */
+  changeoverMinutes?: number;
 }
 
 export interface Workstation {

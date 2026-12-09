@@ -17,6 +17,7 @@ import { MorningPage } from './pages/MorningPage.tsx';
 import { SkillsPage } from './pages/SkillsPage.tsx';
 import { BoardPage } from './pages/BoardPage.tsx';
 import { LadderPage } from './pages/LadderPage.tsx';
+import { ChangeoverPage } from './pages/ChangeoverPage.tsx';
 import { StudyPage } from './pages/StudyPage.tsx';
 import { ReportPage } from './pages/ReportPage.tsx';
 import { Spinner } from './components/Shell.tsx';
@@ -111,6 +112,9 @@ function AppInner() {
     }
     if (section === 'ladder') {
       return <LadderPage projectId={id} onSignOut={signOut} />;
+    }
+    if (section === 'changeover') {
+      return <ChangeoverPage projectId={id} onSignOut={signOut} />;
     }
     if (section === 'studio') {
       return (

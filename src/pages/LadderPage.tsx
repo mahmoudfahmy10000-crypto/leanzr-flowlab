@@ -51,6 +51,7 @@ export function LadderPage({ projectId, onSignOut }: { projectId: string; onSign
             <LanguageToggle />
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}`)}>{t('Morning plan')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/skills`)}>{t('Skill matrix')}</button>
+            <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/changeover`)}>{t('Changeover and run order')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/studio`)}>{t('Open project')}</button>
             <button type="button" className={ghostButtonClass} onClick={onSignOut}>{t('Sign out')}</button>
           </div>
