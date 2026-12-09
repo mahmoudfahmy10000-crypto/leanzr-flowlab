@@ -6,7 +6,7 @@ import { buildUnits, stationRefusal, taskIsPinned, type ConstraintBlock, type Un
 import { mixBalance, mixShares, taskMixTime, type MixBalance } from './mix-balancing.ts';
 import { stationOperatorsFor } from '../../shared/multi-model.mjs';
 import { absenceReport, type AbsenceReport } from './absence-robustness.ts';
-import { tr } from '../i18n/index.tsx';
+import { tr, localeNumber } from '../i18n/index.tsx';
 
 /**
  * The mix the proposal is judged on: the models and their shares, plus the people-equivalent
@@ -127,8 +127,10 @@ function finishResult(
     assigned: tasks.length - unassignedTasksCount,
     total: tasks.length,
     stations: stations.length,
-    cycle: cycleForTarget.toFixed(1),
-    efficiency: (mix ? mix.efficiencyPercent : metrics.lineBalancingEfficiencyPercent).toFixed(1),
+    // Numbers in a sentence written outside a component still follow the reader's digits,
+    // otherwise the Arabic summary shows Latin figures inside an Arabic sentence.
+    cycle: localeNumber(cycleForTarget, 1),
+    efficiency: localeNumber(mix ? mix.efficiencyPercent : metrics.lineBalancingEfficiencyPercent, 1),
   }) + (detail ? ` ${detail}` : '');
   return {
     algorithm,
