@@ -30,8 +30,20 @@ export interface SuggestedDraftElement {
   notes?: string;
 }
 
+/**
+ * The model reads the whole clip as one operation, so its answer names the operation as well as
+ * listing the elements. An empty operationName means the model could not tell what the operation
+ * was; the screen says so instead of inventing a name.
+ */
+export interface VideoDraftResult {
+  operationName: string;
+  summary: string;
+  totalSeconds: number | null;
+  elements: SuggestedDraftElement[];
+}
+
 export interface AiDraftGateway {
-  suggestElements(input: VideoDraftRequest): Promise<SuggestedDraftElement[]>;
+  suggestElements(input: VideoDraftRequest): Promise<VideoDraftResult>;
 }
 
 export class AiDraftError extends Error {
@@ -43,8 +55,10 @@ export class AiDraftError extends Error {
 const VALID_CLASSES = new Set<DraftClassification>(['VA', 'NVAR', 'NVA', 'walk', 'wait']);
 const MAX_DURATION_SEC = 600;
 const MIN_FRAMES = 2;
-const MAX_FRAMES = 16;
+const MAX_FRAMES = 60;
 const MAX_FRAME_DATA_CHARS = 260_000;
+/** Whole-request ceiling for the frames themselves, well under the 8 MB server body limit. */
+const MAX_TOTAL_FRAME_CHARS = 7_000_000;
 const JPEG_PREFIX = 'data:image/jpeg;base64,';
 
 export function validateVideoDraftRequest(body: unknown): VideoDraftRequest {
@@ -78,6 +92,11 @@ export function validateVideoDraftRequest(body: unknown): VideoDraftRequest {
     return { timestampSec: Math.round(timestampSec * 100) / 100, dataUrl };
   });
 
+  const totalChars = frames.reduce((sum, f) => sum + f.dataUrl.length, 0);
+  if (totalChars > MAX_TOTAL_FRAME_CHARS) {
+    throw new AiDraftError(413, 'ai_draft_frames_too_large');
+  }
+
   frames.sort((a, b) => a.timestampSec - b.timestampSec);
   return { durationSec: Math.round(durationSec * 100) / 100, language, frames };
 }
@@ -92,8 +111,8 @@ export function sanitizeDraftElements(raw: unknown, durationSec: number): Sugges
     const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 120) : '';
     if (!name) continue;
 
-    const rawStart = Number(rec.startSec);
-    const rawEnd = Number(rec.endSec);
+    const rawStart = Number(rec.startSec ?? rec.start_seconds);
+    const rawEnd = Number(rec.endSec ?? rec.end_seconds);
     if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) continue;
 
     const startSec = Math.round(Math.max(0, Math.min(durationSec, rawStart)) * 100) / 100;
@@ -104,7 +123,8 @@ export function sanitizeDraftElements(raw: unknown, durationSec: number): Sugges
     const cls = typeof rec.classification === 'string' && VALID_CLASSES.has(rec.classification as DraftClassification)
       ? (rec.classification as DraftClassification)
       : 'VA';
-    const notes = typeof rec.notes === 'string' && rec.notes.trim() ? rec.notes.trim().slice(0, 200) : undefined;
+    const noteText = typeof rec.notes === 'string' ? rec.notes : (typeof rec.description === 'string' ? rec.description : '');
+    const notes = noteText.trim() ? noteText.trim().slice(0, 200) : undefined;
 
     out.push({ name, startSec, endSec, durationSec: duration, classification: cls, notes });
     if (out.length >= 30) break;
@@ -127,13 +147,17 @@ export function geminiAiDraftGateway(config: { apiKey: string; model?: string })
         : 'Write element names and notes in concise Egyptian/Modern Standard Arabic suitable for factory engineers.';
 
       const prompt = [
-        `You are an Industrial Engineering Time & Motion Study specialist.`,
-        `Below are ${input.frames.length} ordered keyframes sampled from a ${input.durationSec}s workstation video.`,
-        `If the same work cycle repeats in the video, segment ONE complete cycle only: the elements must not span more than one cycle.`,
-        `Otherwise segment the whole clip into sequential work elements covering 0 to ${input.durationSec} seconds.`,
+        `You are an Industrial Engineering Time & Motion Study specialist watching a workstation video.`,
+        `Below are ${input.frames.length} ordered keyframes sampled one per second from a ${input.durationSec}s video. Each frame is labelled with its own timestamp.`,
+        `First decide what the operation as a whole is, then split it into the worker's distinct elements.`,
+        `If the same work cycle repeats, segment ONE complete cycle only; otherwise cover 0 to ${input.durationSec} seconds.`,
         langInstruction,
-        `Return ONLY a JSON object with key "elements" containing an array of objects:`,
-        `{ "name": string, "startSec": number, "endSec": number, "classification": "VA"|"NVAR"|"NVA"|"walk"|"wait", "notes": string }`,
+        `Name the operation in Egyptian Arabic (for example "تجهيز ماكينة غسيل"), not a generic phrase.`,
+        `If the frames do not show enough to tell what the operation is, return an empty string for operation_name rather than guessing.`,
+        `Return ONLY a JSON object, no prose and no markdown, exactly this shape:`,
+        `{ "operation_name": string, "summary": string, "total_seconds": number, "elements": [ { "name": string, "start_seconds": number, "end_seconds": number, "description": string, "classification": "VA"|"NVAR"|"NVA"|"walk"|"wait" } ] }`,
+        `"summary" is one short line describing what the worker is doing. "description" is one short line per element.`,
+        `Every start_seconds and end_seconds must be a number of seconds inside the video, and the elements must not overlap.`,
       ].join('\n');
 
       const parts: Array<Record<string, unknown>> = [{ text: prompt }];
@@ -189,10 +213,16 @@ export function geminiAiDraftGateway(config: { apiKey: string; model?: string })
         throw new AiDraftError(502, 'ai_response_unparseable');
       }
 
-      const list = Array.isArray(parsed)
-        ? parsed
-        : (parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>).elements : []);
-      return sanitizeDraftElements(list, input.durationSec);
+      const obj = (Array.isArray(parsed) ? {} : (parsed as Record<string, unknown>)) || {};
+      const list = Array.isArray(parsed) ? parsed : obj.elements;
+      const elements = sanitizeDraftElements(list, input.durationSec);
+      const operationName = typeof obj.operation_name === 'string' ? obj.operation_name.trim().slice(0, 120) : '';
+      const summary = typeof obj.summary === 'string' ? obj.summary.trim().slice(0, 300) : '';
+      const rawTotal = Number(obj.total_seconds);
+      const totalSeconds = Number.isFinite(rawTotal) && rawTotal > 0
+        ? Math.round(Math.min(input.durationSec, rawTotal) * 100) / 100
+        : null;
+      return { operationName, summary, totalSeconds, elements };
     },
   };
 }

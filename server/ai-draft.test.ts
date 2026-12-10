@@ -103,6 +103,9 @@ test('a rate limit, a provider fault and an unreachable provider each keep their
 
 test('a real answer is validated and clamped before it reaches the study', async () => {
   const answer = {
+    operation_name: 'تجهيز ماكينة غسيل',
+    summary: 'العامل بيمسح البرميل ويجهّز الرول',
+    total_seconds: 40,
     elements: [
       { name: 'قفل الغطا', startSec: 0, endSec: 5.5, classification: 'VA', notes: 'يدوي' },
       { name: 'مشي', startSec: 5.5, endSec: 99, classification: 'walk' },
@@ -113,7 +116,42 @@ test('a real answer is validated and clamped before it reaches the study', async
     async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }), { status: 200 }),
     async () => gateway().suggestElements(gatewayInput),
   );
-  assert.equal(result.length, 2, 'the unnamed element is dropped');
-  assert.equal(result[0].durationSec, 5.5);
-  assert.equal(result[1].endSec, 12, 'the end is clamped to the video length');
+  assert.equal(result.elements.length, 2, 'the unnamed element is dropped');
+  assert.equal(result.elements[0].durationSec, 5.5);
+  assert.equal(result.elements[1].endSec, 12, 'the end is clamped to the video length');
+  assert.equal(result.operationName, 'تجهيز ماكينة غسيل');
+  assert.equal(result.summary, 'العامل بيمسح البرميل ويجهّز الرول');
+  assert.equal(result.totalSeconds, 12, 'a total longer than the clip is clamped to the clip');
+});
+
+test('the model names the operation, and an unreadable operation stays empty instead of being invented', async () => {
+  const answer = {
+    operation_name: '',
+    summary: '',
+    elements: [{ name: 'فتح الباب', start_seconds: 0.2, end_seconds: 2.6, description: 'يسحب الباب لبره' }],
+  };
+  const result = await withFetch(
+    async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }), { status: 200 }),
+    async () => gateway().suggestElements(gatewayInput),
+  );
+  assert.equal(result.operationName, '', 'an empty name from the model is passed through, never filled in');
+  assert.equal(result.totalSeconds, null, 'no invented total when the model gives none');
+  assert.equal(result.elements[0].startSec, 0.2, 'snake_case seconds from the model are read');
+  assert.equal(result.elements[0].endSec, 2.6);
+  assert.equal(result.elements[0].notes, 'يسحب الباب لبره', 'the one-line description is kept as the note');
+});
+
+test('up to 60 frames are accepted, and a frame batch that is too large for the body limit is refused', () => {
+  const many = Array.from({ length: 60 }, (_, i) => ({ timestampSec: i, dataUrl: tinyJpeg }));
+  const ok = validateVideoDraftRequest({ durationSec: 60, frames: many });
+  assert.equal(ok.frames.length, 60, 'a one-minute clip samples one frame per second');
+  assert.throws(
+    () => validateVideoDraftRequest({ durationSec: 61, frames: [...many, { timestampSec: 60, dataUrl: tinyJpeg }] }),
+    (err: unknown) => err instanceof AiDraftError && err.code === 'ai_draft_frames_count_invalid',
+  );
+  const fat = 'data:image/jpeg;base64,' + 'A'.repeat(250_000);
+  assert.throws(
+    () => validateVideoDraftRequest({ durationSec: 60, frames: Array.from({ length: 40 }, (_, i) => ({ timestampSec: i, dataUrl: fat })) }),
+    (err: unknown) => err instanceof AiDraftError && err.code === 'ai_draft_frames_too_large',
+  );
 });

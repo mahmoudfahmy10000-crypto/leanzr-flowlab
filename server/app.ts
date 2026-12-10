@@ -879,8 +879,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     if (!canWrite(session.role)) return reply.code(403).send({ error: 'read_only_role' });
     if (!aiDraft) return reply.code(503).send({ error: 'ai_not_configured' });
     const payload = validateVideoDraftRequest(request.body);
-    const elements = await aiDraft.suggestElements(payload);
-    return { elements };
+    const result = await aiDraft.suggestElements(payload);
+    // operationName is empty when the model could not tell what the operation is; the screen shows
+    // "اسم العملية غير واضح" for it rather than a made-up name.
+    return result;
   });
 
   app.get('/api/health', async (_request, reply) => {
