@@ -13,6 +13,7 @@
     "test:browser": "python3 tests/browser/phase1_regressions.py",
     "start": "tsx server/index.ts",
     "demo": "VITE_DEMO=1 vite build --outDir dist-demo && node scripts/inline-build.mjs dist-demo",
+    "demo:pages": "VITE_DEMO=1 vite build --base ./ --outDir dist-demo && node scripts/inline-build.mjs dist-demo",
     "site": "vite build --outDir dist-site --base ./ && node scripts/pwa-precache.mjs dist-site",
     "api": "tsx server/index.ts",
     "smoke": "node --import tsx --test server/smoke.test.ts",

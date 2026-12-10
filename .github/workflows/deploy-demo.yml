@@ -26,7 +26,9 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --legacy-peer-deps --no-audit --no-fund
-      - run: npm run demo
+      # A Pages site is served from /<repo>/, so the build has to reference its assets
+      # relatively; the plain demo build points at /assets and would load a blank page.
+      - run: npm run demo:pages
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
