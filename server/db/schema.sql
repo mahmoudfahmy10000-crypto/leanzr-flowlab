@@ -136,3 +136,18 @@ CREATE TABLE IF NOT EXISTS stripe_events (
   event_type text NOT NULL,
   received_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- A named element template: the engineer names the elements of an operation once, and every later
+-- video of the same operation gets those names in order. Org-scoped, so a new phone finds them.
+CREATE TABLE IF NOT EXISTS element_templates (
+  id text PRIMARY KEY,
+  org_id text NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  operation_name text NOT NULL,
+  entries jsonb NOT NULL,
+  motion jsonb NOT NULL DEFAULT '{}'::jsonb,
+  source_study_id text,
+  saved_at timestamptz NOT NULL DEFAULT now(),
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS element_templates_org_idx ON element_templates (org_id, operation_name);

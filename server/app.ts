@@ -885,6 +885,62 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     return result;
   });
 
+  // ------------------------------------------------- element templates (name an operation once)
+  app.get('/api/element-templates', async (request, reply) => {
+    const session = await sessionOf(request, jwtSecret);
+    if (!session) return reply.code(401).send({ error: 'not_signed_in' });
+    const rows = await scoped(
+      session.orgId,
+      'SELECT id, operation_name, entries, motion, source_study_id, saved_at FROM element_templates WHERE org_id = $1 ORDER BY saved_at DESC',
+      [],
+    );
+    return { templates: rows.rows };
+  });
+
+  app.post('/api/element-templates', async (request, reply) => {
+    const session = await sessionOf(request, jwtSecret);
+    if (!session) return reply.code(401).send({ error: 'not_signed_in' });
+    if (!canWrite(session.role)) return reply.code(403).send({ error: 'read_only_role' });
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const operationName = typeof body.operationName === 'string' ? body.operationName.trim().slice(0, 120) : '';
+    const rawEntries = Array.isArray(body.entries) ? body.entries : [];
+    const entries: Array<{ name: string; typicalSeconds: number }> = [];
+    for (const item of rawEntries) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 120) : '';
+      const typicalSeconds = Number(rec.typicalSeconds);
+      if (!name || !Number.isFinite(typicalSeconds) || typicalSeconds <= 0) {
+        return reply.code(400).send({ error: 'element_template_invalid' });
+      }
+      entries.push({ name, typicalSeconds: Math.round(typicalSeconds * 10) / 10 });
+    }
+    // A template with no operation name or no named elements cannot be assigned to anything later.
+    if (!operationName || !entries.length || entries.length > 60) {
+      return reply.code(400).send({ error: 'element_template_invalid' });
+    }
+    const motion = body.motion && typeof body.motion === 'object' ? body.motion : { elementCount: entries.length, mean: [], peak: [] };
+    const id = globalThis.crypto.randomUUID();
+    const sourceStudyId = typeof body.sourceStudyId === 'string' ? body.sourceStudyId : null;
+    await scoped(
+      session.orgId,
+      `INSERT INTO element_templates (org_id, id, operation_name, entries, motion, source_study_id, created_by)
+       VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7)`,
+      [id, operationName, JSON.stringify(entries), JSON.stringify(motion), sourceStudyId, session.userId],
+    );
+    return reply.code(201).send({ template: { id, operationName, entries, motion, sourceStudyId } });
+  });
+
+  app.delete('/api/element-templates/:id', async (request, reply) => {
+    const session = await sessionOf(request, jwtSecret);
+    if (!session) return reply.code(401).send({ error: 'not_signed_in' });
+    if (!canWrite(session.role)) return reply.code(403).send({ error: 'read_only_role' });
+    const { id } = request.params as { id: string };
+    const deleted = await scoped(session.orgId, 'DELETE FROM element_templates WHERE org_id = $1 AND id = $2 RETURNING id', [id]);
+    if (!deleted.rows.length) return reply.code(404).send({ error: 'element_template_not_found' });
+    return { deleted: id };
+  });
+
   app.get('/api/health', async (_request, reply) => {
     try {
       await db.query('SELECT 1');
