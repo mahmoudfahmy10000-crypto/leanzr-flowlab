@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f17">
+<title>ريموت سامسونج</title>
+<style>
+  :root{--bg:#0b0f17;--panel:#141a25;--panel2:#1b2331;--line:#28313f;--text:#eef2f8;--dim:#98a3b5;--accent:#2f6bff;--ok:#1f9d55;--bad:#c0341f;--warn:#b7791f}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+  body{padding:14px 14px 34px;max-width:560px;margin:0 auto}
+  h1{font-size:22px;margin:6px 0 2px;font-weight:800}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+  label{display:block;font-size:13px;color:var(--dim);margin-bottom:6px}
+  input{width:100%;padding:14px;font-size:18px;border-radius:12px;border:1px solid var(--line);background:#0e1420;color:var(--text);direction:ltr;text-align:left}
+  button{font-family:inherit;font-size:17px;font-weight:700;border-radius:14px;border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:15px 12px;width:100%}
+  button:active{transform:scale(.985)}
+  .primary{background:var(--accent);border-color:var(--accent)}
+  .ghost{background:transparent}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  .keys{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  .keys button{padding:20px 8px;font-size:20px}
+  .pad{display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-areas:". up ." "left ok right" ". down .";gap:10px}
+  .pad .up{grid-area:up}.pad .down{grid-area:down}.pad .left{grid-area:left}.pad .right{grid-area:right}.pad .ok{grid-area:ok;background:var(--accent);border-color:var(--accent)}
+  #stage{display:flex;gap:10px;align-items:flex-start;font-size:15px;line-height:1.5}
+  #dot{width:12px;height:12px;border-radius:50%;background:var(--dim);margin-top:6px;flex:0 0 auto}
+  .s-idle #dot{background:var(--dim)}.s-work #dot{background:var(--warn)}.s-ok #dot{background:var(--ok)}.s-bad #dot{background:var(--bad)}
+  .hint{font-size:13px;color:var(--dim);margin-top:8px;line-height:1.6}
+  .mono{direction:ltr;text-align:left;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--dim);word-break:break-all}
+  .hidden{display:none!important}
+  .badge{display:inline-block;font-size:12px;padding:4px 9px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--dim);margin-inline-start:6px}
+  ol{padding-inline-start:18px;margin:8px 0 0;font-size:14px;color:var(--text);line-height:1.8}
+</style>
+</head>
+<body>
+<h1>ريموت سامسونج</h1>
+<div class="sub">واي فاي فقط · من المتصفح · من غير تثبيت</div>
+
+<div class="card" id="card-stage">
+  <div id="stage" class="s-idle"><span id="dot"></span><span id="stage-text">اكتب IP التليفزيون الأول</span></div>
+  <div class="hint hidden" id="stage-hint"></div>
+</div>
+
+<div class="card">
+  <label for="ip">IP التليفزيون</label>
+  <input id="ip" inputmode="decimal" autocomplete="off" placeholder="192.168.1.42">
+  <div class="hint" id="tv-info">التليفزيون: <span id="tv-model">—</span><span class="badge" id="tv-token">توكن: —</span></div>
+  <div class="row" style="margin-top:12px">
+    <button class="primary" id="btn-connect">اتصل</button>
+    <button class="ghost" id="btn-cert">افتح شهادة التليفزيون</button>
+  </div>
+  <div class="hint">
+    لو أول مرة: دوس «افتح شهادة التليفزيون»، وفي الصفحة اللي هتفتح دوس <b>Advanced</b> وبعدين <b>Proceed</b>، وارجع هنا تاني.
+  </div>
+</div>
+
+<div class="card hidden" id="card-keys">
+  <div class="keys" style="margin-bottom:10px">
+    <button data-key="KEY_POWER" class="primary">تشغيل</button>
+    <button data-key="KEY_HOME">الرئيسية</button>
+    <button data-key="KEY_RETURN">رجوع</button>
+  </div>
+  <div class="pad" style="margin-bottom:10px">
+    <button class="up" data-key="KEY_UP">▲</button>
+    <button class="left" data-key="KEY_LEFT">◀</button>
+    <button class="ok" data-key="KEY_ENTER">OK</button>
+    <button class="right" data-key="KEY_RIGHT">▶</button>
+    <button class="down" data-key="KEY_DOWN">▼</button>
+  </div>
+  <div class="row" style="margin-bottom:10px">
+    <button data-key="KEY_VOLUP">صوت +</button>
+    <button data-key="KEY_VOLDOWN">صوت −</button>
+  </div>
+  <div class="row" style="margin-bottom:10px">
+    <button data-key="KEY_MUTE">كتم</button>
+    <button data-key="KEY_PLAYPAUSE">تشغيل/إيقاف</button>
+  </div>
+  <div class="row">
+    <button data-key="KEY_CHUP">قناة +</button>
+    <button data-key="KEY_CHDOWN">قناة −</button>
+  </div>
+  <div class="hint mono" id="last-key"></div>
+</div>
+
+<script>
+(function(){
+  var APP = "PulseRemoteWeb";
+  var LS_IP = "pulse_ip", LS_TOK = "pulse_token_";
+  var ws = null, token = "", ip = "", connected = false, retried = false, timer = null, stageKey = "";
+  var el = function(id){ return document.getElementById(id); };
+
+  function setStage(kind, text, hint){
+    stageKey = kind;
+    el("stage").className = "s-" + kind;
+    el("stage-text").textContent = text;
+    var h = el("stage-hint");
+    if (hint) { h.innerHTML = hint; h.classList.remove("hidden"); } else { h.classList.add("hidden"); h.textContent = ""; }
+  }
+
+  function normIp(v){
+    v = (v || "").trim();
+    v = v.replace(/^(wss?|https?):\/\//i, "");
+    v = v.split("/")[0];
+    v = v.replace(/:\d+$/, "");
+    return v;
+  }
+  function validIp(v){ return /^\d{1,3}(\.\d{1,3}){3}$/.test(v); }
+
+  function saveToken(t){ token = t || ""; try { localStorage.setItem(LS_TOK + ip, token); } catch(e){} }
+  function loadToken(){ try { return localStorage.getItem(LS_TOK + ip) || ""; } catch(e){ return ""; } }
+
+  function probe(){
+    // best effort: from an https page the browser may block this http call. Never fatal.
+    var url = "http://" + ip + ":8001/api/v2/";
+    var done = false;
+    var ctl = (window.AbortController ? new AbortController() : null);
+    var to = setTimeout(function(){ done = true; if (ctl) ctl.abort(); }, 2500);
+    fetch(url, {mode:"cors", cache:"no-store", signal: ctl ? ctl.signal : undefined})
+      .then(function(r){ return r.text(); })
+      .then(function(t){
+        clearTimeout(to);
+        if (done) return;
+        try {
+          var j = JSON.parse(t), d = j.device || {};
+          var model = d.modelName || d.name || "";
+          el("tv-model").textContent = model ? model : "—";
+          if (typeof d.TokenAuthSupport !== "undefined") {
+            el("tv-token").textContent = "توكن: " + (d.TokenAuthSupport ? "مدعوم" : "غير مدعوم");
+          }
+        } catch(e){}
+      })
+      .catch(function(){ clearTimeout(to); });
+  }
+
+  function connect(){
+    var v = normIp(el("ip").value);
+    if (!validIp(v)) { setStage("bad", "العنوان مش صح", "اكتب IP زي <span class='mono'>192.168.1.42</span> من غير http ومن غير أي حاجة زيادة."); return; }
+    ip = v;
+    try { localStorage.setItem(LS_IP, ip); } catch(e){}
+    token = loadToken();
+    retried = false;
+    open();
+  }
+
+  function open(){
+    if (ws) { try { ws.onclose = null; ws.close(); } catch(e){} ws = null; }
+    connected = false;
+    el("card-keys").classList.add("hidden");
+    setStage("work", "بنتصل على التليفزيون...", "الخطوة: فتح قناة التحكم على المنفذ المشفر 8002.");
+    probe();
+    var url = "wss://" + ip + ":8002/api/v2/channels/samsung.remote.control?name=" + btoa(APP) + (token ? "&token=" + encodeURIComponent(token) : "");
+    try { ws = new WebSocket(url); }
+    catch(e){ setStage("bad", "المتصفح رفض الاتصال", "الصفحة لازم تكون مفتوحة على https، والشهادة لازم تتقبل الأول."); return; }
+
+    clearTimeout(timer);
+    timer = setTimeout(function(){
+      if (!connected) {
+        setStage("bad", "مفيش سماح ظهر على التليفزيون", "استنينا 60 ثانية. خلي التليفزيون على الشاشة الرئيسية (مش جوه الإعدادات)، وبص على شاشته وقت المحاولة.");
+      }
+    }, 60000);
+
+    ws.onopen = function(){
+      setStage("work", "مستنيين السماح من التليفزيون", "لازم تظهر رسالة على شاشة التليفزيون: <b>Allow</b> / <b>السماح</b>. دوس عليها.");
+    };
+    ws.onmessage = function(ev){
+      var msg;
+      try { msg = JSON.parse(ev.data); } catch(e){ return; }
+      var event = msg.event || "";
+      if (event === "ms.channel.connect") {
+        var d = msg.data || {};
+        if (d.token) saveToken(d.token);
+        connected = true;
+        clearTimeout(timer);
+        setStage("ok", "متصل بالتليفزيون", "التوكن محفوظ على الجهاز، والمرة الجاية هيدخل على طول.");
+        el("card-keys").classList.remove("hidden");
+      } else if (event === "ms.channel.unauthorized") {
+        if (token && !retried) {
+          retried = true;
+          saveToken("");
+          setStage("work", "التوكن القديم مرفوض - بنطلب ربط جديد", "بص على شاشة التليفزيون ودوس <b>Allow</b>.");
+          setTimeout(open, 400);
+        } else {
+          clearTimeout(timer);
+          setStage("bad", "التليفزيون رفض الاتصال", "شيل الريموت من: الإعدادات &gt; عام &gt; إدارة اتصال الأجهزة، وخلي Access Notification على On، وبعدها جرب تاني.");
+        }
+      }
+    };
+    ws.onerror = function(){
+      if (!connected) {
+        setStage("bad", "مش قادر يفتح الاتصال", "غالباً الشهادة لسه متقبلتش. دوس «افتح شهادة التليفزيون»، دوس <b>Advanced</b> ثم <b>Proceed</b>، وارجع دوس اتصل.");
+      }
+    };
+    ws.onclose = function(){
+      if (connected) {
+        connected = false;
+        setStage("bad", "الاتصال اتقطع", "دوس اتصل تاني.");
+      }
+    };
+  }
+
+  function sendKey(k){
+    if (!ws || ws.readyState !== 1) { setStage("bad", "مش متصل", "دوس اتصل الأول."); return; }
+    ws.send(JSON.stringify({method:"ms.channel.emit", params:{event:"ms.remote.control", to:"host", data:{cmd:"Click", dataOfCmd:k, option:"false", typeOfRemote:"SendRemoteKey"}}}));
+    el("last-key").textContent = k;
+  }
+
+  el("btn-connect").addEventListener("click", connect);
+  el("btn-cert").addEventListener("click", function(){
+    var v = normIp(el("ip").value);
+    if (!validIp(v)) { setStage("bad", "اكتب IP التليفزيون الأول", ""); return; }
+    try { localStorage.setItem(LS_IP, v); } catch(e){}
+    window.open("https://" + v + ":8002/", "_blank");
+    setStage("work", "افتح الشهادة في التاب الجديد", "دوس <b>Advanced</b> وبعدين <b>Proceed</b>، وبعدها ارجع هنا ودوس اتصل.");
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-key]"), function(b){
+    b.addEventListener("click", function(){ sendKey(b.getAttribute("data-key")); });
+  });
+  try {
+    var saved = localStorage.getItem(LS_IP);
+    if (saved) el("ip").value = saved;
+  } catch(e){}
+})();
+</script>
+</body>
+</html>
