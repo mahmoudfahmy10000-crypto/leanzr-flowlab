@@ -10,6 +10,8 @@ import { runBlockLayoutOptimization, stationPosition, stationSide, validateBefor
 import { analyzeMixedModelDrift, balanceOfflineFeeders, cleanTimeStudyReadings, computeUCellCrossOver, explainDeadlocks, generateFlexManningTable, generateRampUpPlan, findMinDisruptionPlan, simulateLineVariability, solveBottleneckKaizenOptions, suggestAutoClusters } from '../utils/line-balancing-automation.ts';
 import { Banner, buttonClass, Field, ghostButtonClass, inputClass } from './Shell.tsx';
 import { useI18n } from '../i18n/index.tsx';
+import { ErgoRotationPanel } from './ErgoRotationPanel.tsx';
+import { FmeaPanel } from './FmeaPanel.tsx';
 
 export function LayoutPanel({
   project,
@@ -839,6 +841,8 @@ export function LayoutPanel({
             )}
           </div>
         )}
+        <ErgoRotationPanel project={project} />
+        <FmeaPanel project={project} />
       </section>
     </div>
   );

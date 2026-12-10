@@ -17,6 +17,7 @@ import { createDb, migrate, newId, tenantQuery, withOrgLock, type Db } from './d
 import { PayloadError, crossOriginWrite, projectData, studyElements } from './http.ts';
 import { AccountError, accounts } from './accounts.ts';
 import { MailError, smtpMailer, type Mailer } from './mail.ts';
+import { AiDraftError, geminiAiDraftGateway, validateVideoDraftRequest, type AiDraftGateway } from './ai-draft.ts';
 import {
   COOKIE, canAdminister, canWrite, clearSessionCookie, hashPassword, issueToken, planLimits,
   sessionOf, setSessionCookie, verifyPassword, type Role, type Session,
@@ -32,6 +33,8 @@ export interface AppOptions {
   stripeSecretKey?: string;
   stripePrices?: Partial<Record<PlanId, string>>;
   billingGateway?: BillingGateway;
+  geminiApiKey?: string;
+  aiDraftGateway?: AiDraftGateway;
   mailer?: Mailer;
   appUrl?: string;
   superAdminEmails?: string;
@@ -54,6 +57,8 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   const stripeKey = options.stripeSecretKey ?? process.env.STRIPE_SECRET_KEY;
   // No key, no gateway: billing routes say so instead of pretending to charge anyone.
   const billing = options.billingGateway ?? (stripeKey ? stripeGateway({ secretKey: stripeKey, prices: stripePrices }) : null);
+  const geminiKey = options.geminiApiKey ?? process.env.GEMINI_API_KEY;
+  const aiDraft = options.aiDraftGateway ?? (geminiKey ? geminiAiDraftGateway({ apiKey: geminiKey }) : null);
   // Who may look across every factory. Named in configuration, not granted through a screen.
   const superAdmins = (options.superAdminEmails ?? process.env.SUPER_ADMIN_EMAILS ?? '')
     .split(',').map((value) => value.trim().toLowerCase()).filter(Boolean);
@@ -81,6 +86,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     if (error instanceof AccountError) return reply.code(error.status).send({ error: error.code });
     if (error instanceof BillingError) return reply.code(error.status).send({ error: error.code });
     if (error instanceof MailError) return reply.code(error.status).send({ error: error.code });
+    if (error instanceof AiDraftError) return reply.code(error.status).send({ error: error.code });
     const status = (error as { statusCode?: number }).statusCode;
     if (status && status >= 400 && status < 500) {
       return reply.code(status).send({ error: (error as { code?: string }).code ?? (error as Error).message });
@@ -856,6 +862,18 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       default:
         return { received: true, ignored: event.type ?? 'unknown' };
     }
+  });
+
+  app.post('/api/ai/video-draft', {
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
+    const session = await sessionOf(request, jwtSecret);
+    if (!session) return reply.code(401).send({ error: 'not_signed_in' });
+    if (!canWrite(session.role)) return reply.code(403).send({ error: 'read_only_role' });
+    if (!aiDraft) return reply.code(503).send({ error: 'ai_not_configured' });
+    const payload = validateVideoDraftRequest(request.body);
+    const elements = await aiDraft.suggestElements(payload);
+    return { elements };
   });
 
   app.get('/api/health', async (_request, reply) => {

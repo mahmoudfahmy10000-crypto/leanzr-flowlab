@@ -41,6 +41,12 @@ export interface BillingState {
   plans: BillingPlanOffer[];
 }
 export interface RevisionEntry { revision: number; note: string; createdAt: string; createdByName: string }
+export interface VideoMark {
+  startSec: number;
+  endSec: number;
+  cycleIndex: number;
+}
+
 export interface StudyElementPayload {
   id: string; name: string; taskId?: string | null; rating: number; allowance: number;
   frequency: number; cycles: number[]; notes?: string;
@@ -48,6 +54,8 @@ export interface StudyElementPayload {
   classification?: 'VA' | 'NVAR' | 'NVA' | 'walk' | 'wait';
   /** A small JPEG data URL taken during the study, for the printed work instruction. */
   photo?: string;
+  /** Optional local video timestamps for jumping back to a recorded cycle. */
+  videoMarks?: VideoMark[];
 }
 export interface StudyPayload {
   id: string; projectId: string; name: string; notes: string; status: string;
@@ -315,6 +323,21 @@ export const realApi = {
     const saved = await realApi.saveProject(study.projectId, data, current.project.revision, `applied study ${study.name}`);
     return { applied, project: { revision: saved.project.revision } };
   },
+  aiVideoDraft: (body: {
+    durationSec: number;
+    language?: 'ar' | 'en';
+    frames: { timestampSec: number; dataUrl: string }[];
+  }) =>
+    request<{
+      elements: Array<{
+        name: string;
+        startSec: number;
+        endSec: number;
+        durationSec: number;
+        classification: 'VA' | 'NVAR' | 'NVA' | 'walk' | 'wait';
+        notes?: string;
+      }>;
+    }>('/api/ai/video-draft', { method: 'POST', body: JSON.stringify(body) }),
 };
 
 import { demoApi, exportBackup, importBackup } from './demo/mockApi.ts';

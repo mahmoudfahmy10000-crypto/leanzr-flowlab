@@ -87,3 +87,35 @@ export function normalizeCounts(
 
   return { readings: errors.length ? [] : readings, errors };
 }
+
+/**
+ * Opt-in HTTP JSON / ESP32 line-end counter connector.
+ * Expects GET `${endpointUrl}?since=<ISO>` returning `{ readings: CounterReading[] }`.
+ * Keeps COUNTER_SOURCES empty by default until a plant configures its endpoint.
+ */
+export function createWebhookCounterSource(endpointUrl: string, apiKey?: string): CounterSource {
+  const cleanUrl = endpointUrl.replace(/\/+$/, '');
+  return {
+    id: `webhook:${cleanUrl}`,
+    name: 'HTTP / ESP32 Line Counter',
+    requirement: 'JSON endpoint returning { readings: [{ stationCode, count, at }] }',
+    async read(since: string): Promise<CounterReading[]> {
+      const url = `${cleanUrl}?since=${encodeURIComponent(since)}`;
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) throw new Error(`counter_http_${res.status}`);
+      const body = (await res.json()) as { readings?: unknown };
+      if (!body || !Array.isArray(body.readings)) throw new Error('counter_payload_invalid');
+      return body.readings.filter((r): r is CounterReading => {
+        if (!r || typeof r !== 'object') return false;
+        const item = r as Partial<CounterReading>;
+        return (
+          typeof item.stationCode === 'string' && item.stationCode.length > 0 &&
+          typeof item.count === 'number' && Number.isInteger(item.count) && item.count >= 0 &&
+          typeof item.at === 'string' && item.at.length > 0
+        );
+      });
+    },
+  };
+}
