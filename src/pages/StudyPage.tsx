@@ -5,6 +5,10 @@ import { useProject } from '../hooks/useProject.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { flushQueuedStudies, queueStudy, queuedStudies, type QueuedStudy } from '../offline/studyQueue.ts';
 import { Banner, buttonClass, ghostButtonClass, inputClass, LanguageToggle, Spinner } from '../components/Shell.tsx';
+import { VideoStudyPanel } from '../components/VideoStudyPanel.tsx';
+import { VideoComparePanel } from '../components/VideoComparePanel.tsx';
+import { MostPanel } from '../components/MostPanel.tsx';
+import { QuotationPanel } from '../components/QuotationPanel.tsx';
 import { studyStandardTime } from '../../shared/study-math.mjs';
 import { downscalePhoto } from '../utils/photo.ts';
 import { navigate } from '../router.ts';
@@ -129,6 +133,7 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
   const [conflict, setConflict] = useState<{ revision: number; elements: StudyElementPayload[] } | null>(null);
   const [computed, setComputed] = useState<StudyComputed | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [mode, setMode] = useState<'stopwatch' | 'video' | 'compare' | 'most' | 'quote'>('stopwatch');
   const [running, setRunning] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [syncState, setSyncState] = useState<'idle' | 'saving' | 'saved' | 'offline' | 'pending'>('idle');
@@ -324,12 +329,68 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
       </header>
 
       <main className="mx-auto max-w-xl space-y-4 px-4 py-4">
-        <div className="flex items-center justify-between">
-          <p className="text-xs text-slate-400">{t('Tap once per cycle. The times are kept on this phone even without a connection.')}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={mode === 'stopwatch' ? buttonClass : ghostButtonClass} onClick={() => setMode('stopwatch')}>
+              ساعة إيقاف
+            </button>
+            <button type="button" className={mode === 'video' ? buttonClass : ghostButtonClass} onClick={() => { setRunning(false); setMode('video'); }}>
+              تحليل فيديو
+            </button>
+            <button type="button" className={mode === 'compare' ? buttonClass : ghostButtonClass} onClick={() => { setRunning(false); setMode('compare'); }}>
+              مقارنة فيديوهين
+            </button>
+            <button type="button" className={mode === 'most' ? buttonClass : ghostButtonClass} onClick={() => { setRunning(false); setMode('most'); }}>
+              حاسبة MOST
+            </button>
+            <button type="button" className={mode === 'quote' ? buttonClass : ghostButtonClass} onClick={() => { setRunning(false); setMode('quote'); }}>
+              عرض سعر
+            </button>
+          </div>
           <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/sop/${studyId}`)}>
             {t('Open the work instruction')}
           </button>
         </div>
+
+        {mode === 'video' ? (
+          <VideoStudyPanel
+            elements={elements}
+            activeId={activeId}
+            onSelectElement={setActiveId}
+            onUpdateElements={update}
+            onPatchElement={patch}
+          />
+        ) : mode === 'compare' ? (
+          <VideoComparePanel />
+        ) : mode === 'most' ? (
+          <MostPanel
+            onAddElement={(item) => {
+              const createdId = uid();
+              update([
+                ...elements,
+                {
+                  id: createdId,
+                  name: item.name,
+                  rating: 100,
+                  allowance: item.allowance,
+                  frequency: 1,
+                  cycles: [item.standardSeconds],
+                  classification: item.classification,
+                  notes: item.notes,
+                  taskId: null,
+                },
+              ]);
+              setActiveId(createdId);
+            }}
+          />
+        ) : mode === 'quote' ? (
+          <QuotationPanel
+            defaultProductName={state.project?.name ?? name}
+            standardSecondsPerUnit={local?.standardTimePerUnit ?? null}
+          />
+        ) : (
+          <p className="text-xs text-slate-400">{t('Tap once per cycle. The times are kept on this phone even without a connection.')}</p>
+        )}
 
         {elements.map((element) => {
           const row = local?.elements.find((entry) => entry.id === element.id);
@@ -421,7 +482,7 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
               {element.cycles.length > 0 && (
                 <div className="flex flex-wrap gap-1 text-xs text-slate-400">
                   {element.cycles.map((cycle, index) => (<span key={index} className="rounded bg-slate-800 px-1.5 py-0.5 tabular-nums">{cycle.toFixed(2)}</span>))}
-                  <button type="button" className="ms-2 text-rose-300 underline" onClick={() => patch(element.id, { cycles: [] })}>{t('Reset')}</button>
+                  <button type="button" className="ms-2 text-rose-300 underline" onClick={() => patch(element.id, { cycles: [], videoMarks: [] })}>{t('Reset')}</button>
                 </div>
               )}
             </section>
@@ -462,7 +523,7 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
         <p className="text-xs text-slate-500">{t('This writes the measured times into the project as a new revision.')}</p>
       </main>
 
-      {activeElement && (
+      {mode === 'stopwatch' && activeElement && (
         <div className="fixed inset-x-0 bottom-0 border-t border-slate-700 bg-slate-900 p-3">
           <div className="mx-auto flex max-w-xl items-center gap-3">
             <div className="flex-1">
