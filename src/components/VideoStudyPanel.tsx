@@ -12,6 +12,11 @@ import {
 } from '../utils/video-study.ts';
 import { PHOTO_MAX_PX } from '../utils/photo.ts';
 import { segmentCycles, type MotionSignal, type Segmentation } from '../utils/cycle-detection.ts';
+import {
+  drawPose, loadPoseLandmarker, reachStats, trackPose, wristMotionSignal,
+  type PoseTrack, type ReachStats,
+} from '../utils/pose-tracker.ts';
+import type { PoseLandmarker } from '@mediapipe/tasks-vision';
 import { extractMotionSignal } from '../utils/video-signal.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { api, ApiRequestError } from '../api.ts';
@@ -60,6 +65,15 @@ export function VideoStudyPanel({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiDraft, setAiDraft] = useState<{ elements: AiDraftElement[]; frames: SampledFrame[] } | null>(null);
   const [cycleSignal, setCycleSignal] = useState<MotionSignal | null>(null);
+  const [cycleSource, setCycleSource] = useState<'pose' | 'frames' | null>(null);
+  const [poseTrack, setPoseTrack] = useState<PoseTrack | null>(null);
+  const [poseLoading, setPoseLoading] = useState(false);
+  const [poseError, setPoseError] = useState<string | null>(null);
+  const [poseLoadMs, setPoseLoadMs] = useState<number | null>(null);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [reachByCycle, setReachByCycle] = useState<ReachStats[]>([]);
+  const landmarkerRef = useRef<PoseLandmarker | null>(null);
+  const overlayRef = useRef<HTMLCanvasElement | null>(null);
   const [segmentation, setSegmentation] = useState<Segmentation | null>(null);
   const [cycleScanning, setCycleScanning] = useState(false);
   const [cycleProgress, setCycleProgress] = useState(0);
@@ -191,11 +205,47 @@ export function VideoStudyPanel({
     if (!video) return;
     setCycleScanning(true);
     setCycleProgress(0);
-    setCycleNotice('جاري قراءة الفيديو وحساب الحركة بين الإطارات...');
+    setPoseError(null);
+    setCycleNotice('جاري تتبع اليد على الفيديو...');
     try {
-      const extracted = await extractMotionSignal(video, {
-        onProgress: (fraction) => setCycleProgress(fraction),
-      });
+      // Pose first: the wrist path ignores a camera that drifts. If no person is found, the
+      // frame-difference detector takes over, and the screen says which one produced the result.
+      let signal: MotionSignal | null = null;
+      let poseTrackLocal: PoseTrack | null = null;
+      try {
+        if (!landmarkerRef.current) {
+          setPoseLoading(true);
+          const loaded = await loadPoseLandmarker();
+          landmarkerRef.current = loaded.landmarker;
+          setPoseLoadMs(loaded.loadMs);
+          setPoseLoading(false);
+        }
+        const track = await trackPose(video, landmarkerRef.current, {
+          onProgress: (fraction) => setCycleProgress(fraction),
+        });
+        setPoseTrack(track);
+        poseTrackLocal = track;
+        const detectedShare = track.totalFrames ? track.detectedFrames / track.totalFrames : 0;
+        if (detectedShare >= 0.4) {
+          signal = wristMotionSignal(track);
+          if (signal) setCycleSource('pose');
+        } else {
+          setCycleSource('frames');
+          setCycleNotice('مفيش عامل ظاهر في الفيديو كفاية لتتبع اليد؛ هنقسم بالحركة بين الإطارات.');
+        }
+      } catch (poseProblem) {
+        setPoseLoading(false);
+        setPoseError(poseProblem instanceof Error ? poseProblem.message : 'pose_failed');
+        setCycleSource('frames');
+      }
+
+      if (!signal) {
+        signal = await extractMotionSignal(video, {
+          onProgress: (fraction) => setCycleProgress(fraction),
+        });
+        if (cycleSource !== 'frames') setCycleSource('frames');
+      }
+      const extracted = signal;
       const found = segmentCycles(extracted);
       if (!found || !found.stats) {
         setCycleSignal(extracted);
@@ -206,6 +256,14 @@ export function VideoStudyPanel({
       setCycleSignal(extracted);
       setSegmentation(found);
       setPeriodInput(String(found.periodSec));
+      if (poseTrackLocal) {
+        const track: PoseTrack = poseTrackLocal;
+        setReachByCycle(found.cycles.map((_, index) => reachStats(
+          track, found.boundaries[index].atSec, found.boundaries[index + 1].atSec,
+        )).filter((value): value is ReachStats => Boolean(value)));
+      } else {
+        setReachByCycle([]);
+      }
       setCycleNotice(
         found.confident
           ? 'الإيقاع واضح. راجع الدورة والحدود، وبعدها أضف الدورات للعنصر.'
@@ -350,6 +408,31 @@ export function VideoStudyPanel({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleCapturePhoto, handleCommitCut, nudge, togglePlay, videoUrl]);
 
+  // The skeleton is drawn from the tracked samples, so what the engineer sees is the same data the
+  // numbers came from. It follows the playhead as the clip plays.
+  useEffect(() => {
+    const canvas = overlayRef.current;
+    if (!canvas) return;
+    const video = videoRef.current;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    const width = video?.clientWidth || 0;
+    const height = video?.clientHeight || 0;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    if (!showSkeleton || !poseTrack) {
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+    let nearest = poseTrack.samples[0];
+    for (const sample of poseTrack.samples) {
+      if (Math.abs(sample.atSec - currentSec) < Math.abs(nearest.atSec - currentSec)) nearest = sample;
+    }
+    drawPose(context, nearest?.landmarks ?? null, canvas.width, canvas.height);
+  }, [showSkeleton, poseTrack, currentSec]);
+
   return (
     <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -370,6 +453,7 @@ export function VideoStudyPanel({
 
       {videoUrl && (
         <>
+          <div className="relative">
           <video
             ref={videoRef}
             src={videoUrl}
@@ -390,6 +474,8 @@ export function VideoStudyPanel({
               if (!playing) setCurrentSec(e.currentTarget.currentTime);
             }}
           />
+          <canvas ref={overlayRef} className="pointer-events-none absolute inset-0 h-full w-full" />
+          </div>
 
           <div className="space-y-1">
             <div className="flex items-center justify-between font-mono text-xs text-slate-300">
@@ -515,6 +601,26 @@ export function VideoStudyPanel({
           <p className="text-[10px] text-slate-400">
             الفيديو بيتقري على جهازك ومش بيتبعت لأي خدمة. الحدود بتتحط عند أقل لحظة حركة في الدورة، يعني لحظة رجوع الإيد لبداية الشغل.
           </p>
+          <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-400">
+            <label className="flex items-center gap-1.5">
+              <input
+                type="checkbox" checked={showSkeleton} disabled={!poseTrack}
+                onChange={(event) => setShowSkeleton(event.target.checked)}
+              />
+              إظهار هيكل العامل ونقاط الرسغ
+            </label>
+            {poseTrack && (
+              <span>
+                اتتبع {formatNumber(poseTrack.detectedFrames, 0)} من {formatNumber(poseTrack.totalFrames, 0)} إطار
+                {poseTrack.workingWrist ? ` · اليد الشغالة: ${poseTrack.workingWrist === 'left' ? 'الشمال' : 'اليمين'}` : ''}
+              </span>
+            )}
+          </div>
+          <p className="text-[10px] text-slate-500">
+            تتبع اليد بيشتغل بموديل صغير جوّه المتصفح (MediaPipe PoseLandmarker lite، ٥٫٥ ميجا) ووقت التشغيل بتاعه (١٤ ميجا) بيتحملوا من سيرفرنا أول مرة بس. بعد كده بيشتغل على الجهاز بدون إنترنت ومفيش أي مفتاح ولا حساب ولا تكلفة لكل استخدام.
+            {poseLoadMs !== null ? ` أول تحميل وتشغيل خد ${formatNumber(Math.round(poseLoadMs / 100) / 10, 1)} ثانية على الجهاز ده.` : ''}
+            {poseError ? ` المتصفح ده مش قادر يشغّل موديل اليد (${poseError})، فهنقسم بالحركة بين الإطارات.` : ''}
+          </p>
           {segmentation && segmentation.stats && (
             <>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -526,6 +632,13 @@ export function VideoStudyPanel({
                 <div><div className="text-slate-400">أكبر دورة</div><div className="font-mono text-slate-100">{formatNumber(segmentation.stats.maxSec, 2)} {t('s')}</div></div>
                 <div><div className="text-slate-400">الانحراف</div><div className="font-mono text-slate-100">{formatNumber(segmentation.stats.spreadSec, 2)} {t('s')}</div></div>
                 <div><div className="text-slate-400">المدى</div><div className="font-mono text-slate-100">{formatNumber(segmentation.stats.rangeSec, 2)} {t('s')}</div></div>
+                <div className="col-span-2"><div className="text-slate-400">المصدر</div><div className="text-slate-100">{cycleSource === 'pose' ? 'مسار الرسغ (تتبع اليد)' : 'فرق الإطارات (مفيش عامل متتبع)'}</div></div>
+                {reachByCycle.length > 0 && (
+                  <>
+                    <div><div className="text-slate-400">أطول وصول (بكسل)</div><div className="font-mono text-slate-100">{formatNumber(Math.max(...reachByCycle.map((r) => r.reachPx)), 0)}</div></div>
+                    <div><div className="text-slate-400">وقت الحركة للدورة</div><div className="font-mono text-slate-100">{formatNumber(Math.round(reachByCycle.reduce((sum, r) => sum + r.movingShare, 0) / reachByCycle.length * 100), 0)}%</div></div>
+                  </>
+                )}
               </div>
               <div>
                 <div className="text-slate-400">إيقاع الدورات (ث)</div>

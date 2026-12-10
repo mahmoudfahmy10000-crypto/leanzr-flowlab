@@ -15,3 +15,6 @@ __pycache__/
 
 # a local symlink to a shared node_modules must never travel
 /node_modules
+
+# MediaPipe wasm runtime, copied from node_modules at build time
+public/wasm/

@@ -40,6 +40,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // The pose model and its wasm runtime: cache first, because they never change under a given name
+  // and they are the difference between working offline and not working at all.
+  if (url.pathname.includes('/models/') || url.pathname.includes('/wasm/')) {
+    event.respondWith(
+      caches.match(request).then((hit) => hit ?? fetch(request).then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })),
+    );
+    return;
+  }
+
   if (url.pathname.includes('/assets/')) {
     event.respondWith(
       caches.match(request).then((hit) => hit ?? fetch(request).then((response) => {

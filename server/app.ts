@@ -118,7 +118,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
+        // The in-browser pose model is WebAssembly: Chrome refuses to compile wasm under a policy
+        // without this, and the whole on-device path would silently fall back to frame difference.
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
+        workerSrc: ["'self'", 'blob:'],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:'],
         // The video study plays a file from the engineer's own device through a blob URL, which is
