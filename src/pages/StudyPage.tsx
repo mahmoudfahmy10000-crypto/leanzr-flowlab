@@ -361,7 +361,11 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
             elements={elements}
             activeId={activeId}
             onSelectElement={setActiveId}
-            onUpdateElements={update}
+            onUpdateElements={(next, suggestedName) => {
+              setElements(next);
+              if (suggestedName) setName(suggestedName);
+              persist(next, suggestedName ?? name);
+            }}
             onPatchElement={patch}
           />
         ) : mode === 'compare' ? (

@@ -22,6 +22,7 @@ import { useI18n } from '../i18n/index.tsx';
 import { api, ApiRequestError } from '../api.ts';
 import {
   buildElementsFromAiDraft,
+  composeStudyTitle,
   sampleFramesOnePerSecond,
   type AiDraftElement,
   type SampledFrame,
@@ -47,7 +48,7 @@ export function VideoStudyPanel({
   elements: StudyElementPayload[];
   activeId: string | null;
   onSelectElement: (id: string) => void;
-  onUpdateElements: (next: StudyElementPayload[]) => void;
+  onUpdateElements: (next: StudyElementPayload[], suggestedStudyName?: string) => void;
   onPatchElement: (id: string, changes: Partial<StudyElementPayload>) => void;
 }) {
   const { t, formatNumber } = useI18n();
@@ -390,7 +391,11 @@ export function VideoStudyPanel({
       aiDraft.frames,
       () => (globalThis.crypto?.randomUUID?.() ?? `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
     );
-    onUpdateElements([...elements, ...created]);
+    const titled = composeStudyTitle(
+      aiDraft.operationName,
+      created.map((item) => ({ name: item.name, durationSec: item.cycles?.[0] ?? 0 })),
+    );
+    onUpdateElements([...elements, ...created], titled);
     if (created[0]) onSelectElement(created[0].id);
     setAiDraft(null);
     setNotice(`تمت إضافة ${created.length} خطوات مع صور الـ SOP إلى الدراسة بنجاح.`);

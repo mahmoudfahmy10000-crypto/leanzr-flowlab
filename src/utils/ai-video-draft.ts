@@ -192,3 +192,20 @@ export async function sampleFramesOnePerSecond(
   const requestBytes = JSON.stringify({ durationSec, language: 'ar', frames }).length;
   return { durationSec: Math.round(durationSec * 100) / 100, frames, requestBytes };
 }
+
+/**
+ * The study title a saved study should carry after a draft is approved, e.g.
+ * "تجهيز ماكينة غسيل: فتح الباب ٢٫٤ ث، شيك ٤٫١ ث، قفل ١٫٨ ث".
+ * When the model could not name the operation there is nothing honest to put before the colon,
+ * so the study keeps the name it already had.
+ */
+export function composeStudyTitle(
+  operationName: string,
+  elements: Array<{ name: string; durationSec: number }>,
+): string | undefined {
+  const operation = operationName.trim();
+  if (!operation || !elements.length) return undefined;
+  const ar = (value: number) => (Math.round(value * 10) / 10).toLocaleString('ar-EG');
+  const parts = elements.map((item) => `${item.name} ${ar(item.durationSec)} ث`);
+  return `${operation}: ${parts.join('، ')}`.slice(0, 200);
+}

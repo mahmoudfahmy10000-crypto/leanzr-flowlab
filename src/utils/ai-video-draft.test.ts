@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildElementsFromAiDraft, sampleFramesOnePerSecond, type AiDraftElement, type SampledFrame } from './ai-video-draft.ts';
+import { buildElementsFromAiDraft, composeStudyTitle, sampleFramesOnePerSecond, type AiDraftElement, type SampledFrame } from './ai-video-draft.ts';
 
 /** A video element stand-in: seeking fires 'seeked' on the next microtask, like a real decoder. */
 function fakeVideo(duration: number) {
@@ -94,4 +94,15 @@ test('frames are sampled one per second, not spread evenly, and the clip is capp
   const long = await sampleFramesOnePerSecond(fakeVideo(300), 60, () => 'data:image/jpeg;base64,AAAA');
   assert.equal(long.frames.length, 60, 'a five-minute clip is capped at 60 frames');
   assert.equal(long.durationSec, 300, 'the real duration is still reported');
+});
+
+test('the operation name and the element times become the study title, and an unnamed operation leaves it alone', () => {
+  const title = composeStudyTitle('تجهيز ماكينة غسيل', [
+    { name: 'فتح الباب', durationSec: 2.4 },
+    { name: 'شيك', durationSec: 4.1 },
+    { name: 'قفل', durationSec: 1.8 },
+  ]);
+  assert.equal(title, 'تجهيز ماكينة غسيل: فتح الباب ٢٫٤ ث، شيك ٤٫١ ث، قفل ١٫٨ ث');
+  assert.equal(composeStudyTitle('', [{ name: 'فتح الباب', durationSec: 2.4 }]), undefined, 'no invented operation name');
+  assert.equal(composeStudyTitle('تجهيز ماكينة غسيل', []), undefined, 'no title from an empty element list');
 });
