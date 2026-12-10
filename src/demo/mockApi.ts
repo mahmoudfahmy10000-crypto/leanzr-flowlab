@@ -88,6 +88,9 @@ export function importBackup(raw: string): { projects: number } {
   return { projects: projects.length };
 }
 
+/** Named element templates in the single-user build, kept for the life of the tab. */
+const demoTemplates: Array<{ id: string; operation_name: string; entries: Array<{ name: string; typicalSeconds: number }>; saved_at: string }> = [];
+
 export const demoApi = {
   me: () => delay({ user: USER, org: ORG }),
   login: () => delay({ user: USER, org: ORG }),
@@ -260,6 +263,22 @@ export const demoApi = {
     project.revisions.unshift({ revision: project.meta.revision, note: `standard times from study "${study.name}"`, createdAt: now(), createdByName: USER.name });
     save(state);
     return delay({ project: { revision: project.meta.revision }, data: project.data, applied, skipped });
+  },
+  elementTemplates: async () => delay({ templates: demoTemplates }),
+  saveElementTemplate: async (body: { operationName: string; entries: Array<{ name: string; typicalSeconds: number }> }) => {
+    const row = {
+      id: `tpl_${demoTemplates.length + 1}`,
+      operation_name: body.operationName,
+      entries: body.entries,
+      saved_at: new Date().toISOString(),
+    };
+    demoTemplates.unshift(row);
+    return delay({ template: { id: row.id, operationName: row.operation_name, entries: row.entries } });
+  },
+  deleteElementTemplate: async (id: string) => {
+    const index = demoTemplates.findIndex((row) => row.id === id);
+    if (index >= 0) demoTemplates.splice(index, 1);
+    return delay({ deleted: id });
   },
   aiVideoDraft: async (_body: {
     durationSec: number;

@@ -70,6 +70,14 @@ import { ApiRequestError as RequestError } from './api-error.ts';
 
 const baseUrl = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '');
 
+/** A saved element template as the server returns it: names in order, with the duration each had. */
+export interface ElementTemplateRow {
+  id: string;
+  operation_name: string;
+  entries: Array<{ name: string; typicalSeconds: number }>;
+  saved_at: string;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
@@ -325,6 +333,18 @@ export const realApi = {
     const saved = await realApi.saveProject(study.projectId, data, current.project.revision, `applied study ${study.name}`);
     return { applied, project: { revision: saved.project.revision } };
   },
+  elementTemplates: () => request<{ templates: ElementTemplateRow[] }>('/api/element-templates'),
+  saveElementTemplate: (body: {
+    operationName: string;
+    entries: Array<{ name: string; typicalSeconds: number }>;
+    sourceStudyId?: string;
+  }) =>
+    request<{ template: { id: string; operationName: string; entries: Array<{ name: string; typicalSeconds: number }> } }>(
+      '/api/element-templates',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  deleteElementTemplate: (id: string) =>
+    request<{ deleted: string }>(`/api/element-templates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   aiVideoDraft: (body: {
     durationSec: number;
     language?: 'ar' | 'en';

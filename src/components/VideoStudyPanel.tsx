@@ -12,6 +12,7 @@ import {
 } from '../utils/video-study.ts';
 import { PHOTO_MAX_PX } from '../utils/photo.ts';
 import { segmentCycles, segmentOperation, type MotionSignal, type OperationSegmentation, type Segmentation } from '../utils/cycle-detection.ts';
+import { assignTemplateNames, type ComparisonRow } from '../utils/element-templates.ts';
 import {
   drawPose, loadPoseLandmarker, reachStats, trackPose, trackQuality, wristMotionSignal,
   type PoseTrack, type ReachStats, type TrackQuality,
@@ -19,7 +20,7 @@ import {
 import type { PoseLandmarker } from '@mediapipe/tasks-vision';
 import { extractMotionSignal } from '../utils/video-signal.ts';
 import { useI18n } from '../i18n/index.tsx';
-import { api, ApiRequestError } from '../api.ts';
+import { api, ApiRequestError, type ElementTemplateRow } from '../api.ts';
 import {
   buildElementsFromAiDraft,
   composeStudyTitle,
@@ -52,6 +53,15 @@ export function VideoStudyPanel({
   onPatchElement: (id: string, changes: Partial<StudyElementPayload>) => void;
 }) {
   const { t, formatNumber } = useI18n();
+  // Name-once templates: the engineer names the elements of an operation once, and every later video
+  // of the same operation gets those names in order with the measured time beside the template time.
+  const [templateOperation, setTemplateOperation] = useState('');
+  const [elementNames, setElementNames] = useState<string[]>([]);
+  const [templates, setTemplates] = useState<ElementTemplateRow[]>([]);
+  const [chosenTemplate, setChosenTemplate] = useState('');
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+  const [assignError, setAssignError] = useState<string | null>(null);
+  const [assigned, setAssigned] = useState<{ rows: ComparisonRow[]; operationName: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string>('');
@@ -331,6 +341,104 @@ export function VideoStudyPanel({
       videoMarks: [...(targetElement.videoMarks ?? []), ...marks],
     });
     setCycleNotice(`اتضافت ${formatNumber(segmentation.cycles.length, 0)} دورة للعنصر «${targetElement.name}» بنفس طريقة الدراسة اليدوية.`);
+  };
+
+  useEffect(() => {
+    let live = true;
+    api
+      .elementTemplates()
+      .then((result) => {
+        if (live) setTemplates(result.templates);
+      })
+      .catch(() => {
+        /* no saved templates is not an error the engineer needs to see */
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    // A new segmentation starts the naming over: names belong to the segments in front of you.
+    setElementNames(operation ? operation.elements.map(() => '') : []);
+    setAssigned(null);
+    setAssignError(null);
+  }, [operation]);
+
+  const saveElementTemplate = async () => {
+    if (!operation) return;
+    const operationName = templateOperation.trim();
+    if (!operationName) {
+      setTemplateNotice('اكتب اسم العملية الأول.');
+      return;
+    }
+    const missing = operation.elements.findIndex((_, index) => !(elementNames[index] ?? '').trim());
+    if (missing >= 0) {
+      setTemplateNotice(`سمّي العنصر ${formatNumber(missing + 1, 0)} الأول.`);
+      return;
+    }
+    const entries = operation.elements.map((element, index) => ({
+      name: (elementNames[index] ?? '').trim(),
+      typicalSeconds: Math.round(element.durationSec * 100) / 100,
+    }));
+    try {
+      const saved = await api.saveElementTemplate({ operationName, entries });
+      setTemplates((prev) => [
+        { id: saved.template.id, operation_name: operationName, entries, saved_at: new Date().toISOString() },
+        ...prev,
+      ]);
+      setChosenTemplate(saved.template.id);
+      setTemplateNotice(`اتحفظ القالب «${operationName}»: ${formatNumber(entries.length, 0)} عناصر.`);
+    } catch {
+      setTemplateNotice('مش قادر أحفظ القالب دلوقتي؛ جرّب تاني.');
+    }
+  };
+
+  const applyChosenTemplate = () => {
+    const chosen = templates.find((item) => item.id === chosenTemplate);
+    if (!chosen || !operation) return;
+    const result = assignTemplateNames(
+      {
+        id: chosen.id,
+        operationName: chosen.operation_name,
+        entries: chosen.entries,
+        motion: { elementCount: chosen.entries.length, mean: [], peak: [] },
+        savedAt: chosen.saved_at,
+      },
+      operation.elements,
+    );
+    if (!result.ok) {
+      setAssigned(null);
+      setAssignError(
+        `عدد العناصر مختلف: القالب فيه ${formatNumber(result.templateCount, 0)} عناصر والفيديو طلع ${formatNumber(result.measuredCount, 0)}. ادمج أو قسّم العناصر الأول؛ مفيش أي اسم هيتحط غلط.`,
+      );
+      return;
+    }
+    setAssignError(null);
+    setAssigned({ rows: result.rows, operationName: chosen.operation_name });
+  };
+
+  const addAssignedToStudy = () => {
+    if (!assigned) return;
+    const created = buildElementsFromAiDraft(
+      assigned.rows.map((row) => ({
+        name: row.name,
+        startSec: row.startSec,
+        endSec: row.endSec,
+        durationSec: row.measuredSeconds,
+        classification: 'VA' as const,
+      })),
+      [],
+      () => globalThis.crypto?.randomUUID?.() ?? `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    );
+    const title = composeStudyTitle(
+      assigned.operationName,
+      assigned.rows.map((row) => ({ name: row.name, durationSec: row.measuredSeconds })),
+    );
+    onUpdateElements([...elements, ...created], title);
+    if (created[0]) onSelectElement(created[0].id);
+    setNotice(`اتضافت ${formatNumber(created.length, 0)} عناصر بالأسماء والأوقات المقاسة.`);
+    setAssigned(null);
   };
 
   const handleAiDraft = async () => {
@@ -719,21 +827,98 @@ export function VideoStudyPanel({
             </>
           )}
           {operation && operation.elements.length > 0 && (
-            <div className="space-y-1">
-              <div className="text-slate-400">عناصر العملية (من الوقفات، مش دورات متكررة)</div>
-              <div className="space-y-0.5">
+            <div className="space-y-2 rounded-lg border border-emerald-500/40 bg-slate-950 p-3 text-xs">
+              <div className="text-emerald-300">تسمية عناصر العملية (مرة واحدة لكل عملية)</div>
+              <div className="text-slate-400">
+                {formatNumber(operation.elements.length, 0)} عناصر من الوقفات، مش دورات متكررة.
+              </div>
+              <label className="flex flex-wrap items-center gap-2">
+                <span className="text-slate-300">اسم العملية</span>
+                <input
+                  className="min-w-[12rem] flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+                  value={templateOperation}
+                  onChange={(event) => setTemplateOperation(event.target.value)}
+                  placeholder="مثال: تجهيز ماكينة غسيل"
+                  aria-label="اسم العملية"
+                />
+              </label>
+              <div className="space-y-1">
                 {operation.elements.map((element, index) => (
-                  <div key={index} className="flex items-center justify-between rounded border border-slate-800 px-1.5 py-1">
-                    <span className="text-slate-300">عنصر {formatNumber(index + 1, 0)}</span>
-                    <span className="font-mono text-slate-100">
-                      {formatNumber(element.startSec, 2)} – {formatNumber(element.endSec, 2)} {t('s')} · {formatNumber(element.durationSec, 2)} {t('s')}
+                  <div key={index} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 px-1.5 py-1">
+                    <span className="text-slate-300">
+                      عنصر {formatNumber(index + 1, 0)}
+                      <span className="font-mono text-slate-100"> · {formatNumber(element.startSec, 2)} – {formatNumber(element.endSec, 2)} {t('s')} · {formatNumber(element.durationSec, 2)} {t('s')}</span>
                     </span>
+                    <input
+                      className="min-w-[10rem] flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+                      value={elementNames[index] ?? ''}
+                      onChange={(event) => {
+                        const next = [...elementNames];
+                        next[index] = event.target.value;
+                        setElementNames(next);
+                      }}
+                      aria-label={`اسم العنصر ${index + 1}`}
+                    />
                   </div>
                 ))}
               </div>
-              <p className="text-[10px] text-slate-500">
-                العناصر دي مش مسمّاة. التسمية بتيجي من قالب محفوظ للعملية: تسمّي العناصر مرة واحدة، والتطبيق بيرجع يوزّع نفس الأسماء بنفس الترتيب على الفيديو الجاي.
-              </p>
+              <button type="button" className={buttonClass} onClick={() => void saveElementTemplate()}>
+                احفظ القالب
+              </button>
+              {templateNotice && <p className="text-sky-300">{templateNotice}</p>}
+              <div className="space-y-1 border-t border-slate-800 pt-2">
+                <div className="text-slate-400">قالب محفوظ لنفس العملية</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    className="min-w-[12rem] flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+                    value={chosenTemplate}
+                    onChange={(event) => setChosenTemplate(event.target.value)}
+                    aria-label="قالب محفوظ"
+                  >
+                    <option value="">اختر قالب</option>
+                    {templates.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.operation_name} · {formatNumber(item.entries.length, 0)} عناصر
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className={buttonClass} disabled={!chosenTemplate} onClick={applyChosenTemplate}>
+                    طبّق القالب
+                  </button>
+                </div>
+                {assignError && <p className="text-amber-300">{assignError}</p>}
+                {assigned && (
+                  <div className="space-y-1">
+                    <div className="text-slate-300">مقارنة: {assigned.operationName}</div>
+                    <table className="w-full text-[11px]">
+                      <thead>
+                        <tr className="text-slate-400">
+                          <th className="text-start font-normal">العنصر</th>
+                          <th className="text-start font-normal">القالب (ث)</th>
+                          <th className="text-start font-normal">المقاس (ث)</th>
+                          <th className="text-start font-normal">الفرق (ث)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {assigned.rows.map((row) => (
+                          <tr key={`${row.name}-${row.startSec}`} className="border-t border-slate-800">
+                            <td className="py-0.5 text-slate-100">{row.name}</td>
+                            <td className="font-mono text-slate-300">{formatNumber(row.templateSeconds, 2)}</td>
+                            <td className="font-mono text-slate-100">{formatNumber(row.measuredSeconds, 2)}</td>
+                            <td className={`font-mono ${row.diffSeconds > 0 ? 'text-amber-300' : row.diffSeconds < 0 ? 'text-sky-300' : 'text-slate-400'}`}>
+                              {row.diffSeconds > 0 ? '+' : ''}
+                              {formatNumber(row.diffSeconds, 2)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <button type="button" className={buttonClass} onClick={addAssignedToStudy}>
+                      أضف العناصر للدراسة بالأسماء
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
           {cycleNotice && <p className="text-sky-300">{cycleNotice}</p>}
