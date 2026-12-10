@@ -56,6 +56,8 @@ export interface StudyElementPayload {
   photo?: string;
   /** Optional local video timestamps for jumping back to a recorded cycle. */
   videoMarks?: VideoMark[];
+  /** The motions this element was composed from, so a study can calibrate the library. */
+  motions?: import('./utils/motion-library.ts').MotionStep[];
 }
 export interface StudyPayload {
   id: string; projectId: string; name: string; notes: string; status: string;

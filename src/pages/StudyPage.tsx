@@ -8,6 +8,7 @@ import { Banner, buttonClass, ghostButtonClass, inputClass, LanguageToggle, Spin
 import { VideoStudyPanel } from '../components/VideoStudyPanel.tsx';
 import { VideoComparePanel } from '../components/VideoComparePanel.tsx';
 import { MostPanel } from '../components/MostPanel.tsx';
+import { MotionPanel } from '../components/MotionPanel.tsx';
 import { QuotationPanel } from '../components/QuotationPanel.tsx';
 import { studyStandardTime } from '../../shared/study-math.mjs';
 import { downscalePhoto } from '../utils/photo.ts';
@@ -126,14 +127,14 @@ export function StudyPage({ projectId, studyId, onBack }: { projectId: string; s
 
 function StudyCapture({ projectId, studyId, onBack }: { projectId: string; studyId: string; onBack: () => void }) {
   const { t, formatNumber } = useI18n();
-  const { state } = useProject(projectId);
+  const { state, save } = useProject(projectId);
   const [elements, setElements] = useState<StudyElementPayload[] | null>(null);
   const [name, setName] = useState('');
   const [studyRevision, setStudyRevision] = useState(1);
   const [conflict, setConflict] = useState<{ revision: number; elements: StudyElementPayload[] } | null>(null);
   const [computed, setComputed] = useState<StudyComputed | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [mode, setMode] = useState<'stopwatch' | 'video' | 'compare' | 'most' | 'quote'>('stopwatch');
+  const [mode, setMode] = useState<'stopwatch' | 'video' | 'compare' | 'most' | 'motions' | 'quote'>('stopwatch');
   const [running, setRunning] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [syncState, setSyncState] = useState<'idle' | 'saving' | 'saved' | 'offline' | 'pending'>('idle');
@@ -343,6 +344,9 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
             <button type="button" className={mode === 'most' ? buttonClass : ghostButtonClass} onClick={() => { setRunning(false); setMode('most'); }}>
               حاسبة MOST
             </button>
+            <button type="button" className={mode === 'motions' ? buttonClass : ghostButtonClass} onClick={() => { setRunning(false); setMode('motions'); }}>
+              مكتبة الحركات
+            </button>
             <button type="button" className={mode === 'quote' ? buttonClass : ghostButtonClass} onClick={() => { setRunning(false); setMode('quote'); }}>
               عرض سعر
             </button>
@@ -378,6 +382,36 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
                   classification: item.classification,
                   notes: item.notes,
                   taskId: null,
+                },
+              ]);
+              setActiveId(createdId);
+            }}
+          />
+        ) : mode === 'motions' ? (
+          <MotionPanel
+            overrides={state.project?.motionLibrary ?? []}
+            onOverrides={(next) => {
+              if (!state.project) return;
+              void save({ ...state.project, motionLibrary: next }).then((outcome) => {
+                setError(outcome.ok ? null : t('The library was not saved to the server. It stays on this screen only.'));
+              });
+            }}
+            studyElements={elements}
+            onAddElement={(item) => {
+              const createdId = uid();
+              update([
+                ...elements,
+                {
+                  id: createdId,
+                  name: item.name,
+                  rating: 100,
+                  allowance: item.allowance,
+                  frequency: 1,
+                  cycles: [item.standardSeconds],
+                  classification: item.classification,
+                  notes: item.notes,
+                  taskId: null,
+                  motions: item.motions,
                 },
               ]);
               setActiveId(createdId);

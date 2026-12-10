@@ -379,6 +379,8 @@ export interface FlowProject {
   blockEdges?: BlockEdge[];
   /** The changeover scenario saved with this line. Absent on projects saved before it existed. */
   changeover?: ChangeoverSettings;
+  /** What this plant's own studies changed about the motion-time library. Absent means the reference. */
+  motionLibrary?: import('../utils/motion-library.ts').MotionOverride[];
 }
 
 /** What one day cost: recorded when the morning plan is confirmed, kept for the monthly report. */
