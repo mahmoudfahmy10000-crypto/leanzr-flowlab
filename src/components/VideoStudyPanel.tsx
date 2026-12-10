@@ -12,7 +12,13 @@ import {
 } from '../utils/video-study.ts';
 import { PHOTO_MAX_PX } from '../utils/photo.ts';
 import { segmentCycles, segmentOperation, type MotionSignal, type OperationSegmentation, type Segmentation } from '../utils/cycle-detection.ts';
-import { assignTemplateNames, type ComparisonRow } from '../utils/element-templates.ts';
+import {
+  assignTemplateNames,
+  mergeSegments,
+  splitSegment,
+  type ComparisonRow,
+  type MeasuredSegment,
+} from '../utils/element-templates.ts';
 import {
   drawPose, loadPoseLandmarker, reachStats, trackPose, trackQuality, wristMotionSignal,
   type PoseTrack, type ReachStats, type TrackQuality,
@@ -62,6 +68,9 @@ export function VideoStudyPanel({
   const [templateNotice, setTemplateNotice] = useState<string | null>(null);
   const [assignError, setAssignError] = useState<string | null>(null);
   const [assigned, setAssigned] = useState<{ rows: ComparisonRow[]; operationName: string } | null>(null);
+  // The segments as they stand, so a take with one element too many or too few can be merged or split
+  // before any name is assigned to it.
+  const [segments, setSegments] = useState<MeasuredSegment[]>([]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string>('');
@@ -361,9 +370,50 @@ export function VideoStudyPanel({
   useEffect(() => {
     // A new segmentation starts the naming over: names belong to the segments in front of you.
     setElementNames(operation ? operation.elements.map(() => '') : []);
+    setSegments(
+      operation
+        ? operation.elements.map((element) => ({
+            startSec: element.startSec,
+            endSec: element.endSec,
+            durationSec: element.durationSec,
+          }))
+        : [],
+    );
     setAssigned(null);
     setAssignError(null);
   }, [operation]);
+
+  const mergeAt = (index: number) => {
+    try {
+      const next = mergeSegments(segments, index);
+      setSegments(next);
+      setElementNames((prev) => prev.slice(0, next.length));
+      setAssigned(null);
+      setAssignError(null);
+    } catch {
+      setTemplateNotice('مش قادر أدمج العنصر ده مع اللي بعده.');
+    }
+  };
+
+  /** The split field shows Arabic digits, so read them back before the arithmetic. */
+  const arabicNumber = (raw: string) => {
+    const latin = raw
+      .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+      .replace(/[٫,]/g, '.');
+    return Number(latin);
+  };
+
+  const splitAt = (index: number, atSec: number) => {
+    try {
+      const next = splitSegment(segments, index, atSec);
+      setSegments(next);
+      setElementNames((prev) => [...prev.slice(0, next.length - 1), '']);
+      setAssigned(null);
+      setAssignError(null);
+    } catch {
+      setTemplateNotice('نقطة القسمة لازم تكون جوّه العنصر وبعيدة عن طرفيه بـ ٠٫٠٥ ثانية على الأقل.');
+    }
+  };
 
   const saveElementTemplate = async () => {
     if (!operation) return;
@@ -372,14 +422,14 @@ export function VideoStudyPanel({
       setTemplateNotice('اكتب اسم العملية الأول.');
       return;
     }
-    const missing = operation.elements.findIndex((_, index) => !(elementNames[index] ?? '').trim());
+    const missing = segments.findIndex((_, index) => !(elementNames[index] ?? '').trim());
     if (missing >= 0) {
       setTemplateNotice(`سمّي العنصر ${formatNumber(missing + 1, 0)} الأول.`);
       return;
     }
-    const entries = operation.elements.map((element, index) => ({
+    const entries = segments.map((segment, index) => ({
       name: (elementNames[index] ?? '').trim(),
-      typicalSeconds: Math.round(element.durationSec * 100) / 100,
+      typicalSeconds: Math.round(segment.durationSec * 100) / 100,
     }));
     try {
       const saved = await api.saveElementTemplate({ operationName, entries });
@@ -405,7 +455,7 @@ export function VideoStudyPanel({
         motion: { elementCount: chosen.entries.length, mean: [], peak: [] },
         savedAt: chosen.saved_at,
       },
-      operation.elements,
+      segments,
     );
     if (!result.ok) {
       setAssigned(null);
@@ -830,7 +880,7 @@ export function VideoStudyPanel({
             <div className="space-y-2 rounded-lg border border-emerald-500/40 bg-slate-950 p-3 text-xs">
               <div className="text-emerald-300">تسمية عناصر العملية (مرة واحدة لكل عملية)</div>
               <div className="text-slate-400">
-                {formatNumber(operation.elements.length, 0)} عناصر من الوقفات، مش دورات متكررة.
+                {formatNumber(segments.length, 0)} عناصر من الوقفات، مش دورات متكررة.
               </div>
               <label className="flex flex-wrap items-center gap-2">
                 <span className="text-slate-300">اسم العملية</span>
@@ -843,22 +893,49 @@ export function VideoStudyPanel({
                 />
               </label>
               <div className="space-y-1">
-                {operation.elements.map((element, index) => (
-                  <div key={index} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 px-1.5 py-1">
-                    <span className="text-slate-300">
-                      عنصر {formatNumber(index + 1, 0)}
-                      <span className="font-mono text-slate-100"> · {formatNumber(element.startSec, 2)} – {formatNumber(element.endSec, 2)} {t('s')} · {formatNumber(element.durationSec, 2)} {t('s')}</span>
-                    </span>
-                    <input
-                      className="min-w-[10rem] flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
-                      value={elementNames[index] ?? ''}
-                      onChange={(event) => {
-                        const next = [...elementNames];
-                        next[index] = event.target.value;
-                        setElementNames(next);
-                      }}
-                      aria-label={`اسم العنصر ${index + 1}`}
-                    />
+                {segments.map((segment, index) => (
+                  <div key={index} className="space-y-1 rounded border border-slate-800 px-1.5 py-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-slate-300">
+                        عنصر {formatNumber(index + 1, 0)}
+                        <span className="font-mono text-slate-100"> · {formatNumber(segment.startSec, 2)} – {formatNumber(segment.endSec, 2)} {t('s')} · {formatNumber(segment.durationSec, 2)} {t('s')}</span>
+                      </span>
+                      <input
+                        className="min-w-[10rem] flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+                        value={elementNames[index] ?? ''}
+                        onChange={(event) => {
+                          const next = [...elementNames];
+                          next[index] = event.target.value;
+                          setElementNames(next);
+                        }}
+                        aria-label={`اسم العنصر ${index + 1}`}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                      {index + 1 < segments.length && (
+                        <button
+                          type="button"
+                          className={ghostButtonClass}
+                          onClick={() => mergeAt(index)}
+                          aria-label={`ادمج العنصر ${index + 1} مع اللي بعده`}
+                        >
+                          ادمج مع اللي بعده
+                        </button>
+                      )}
+                      <label className="flex items-center gap-1">
+                        <span className="text-slate-400">اقسّم عند</span>
+                        <input
+                          className="w-16 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 font-mono text-slate-100"
+                          defaultValue={formatNumber((segment.startSec + segment.endSec) / 2, 1)}
+                          aria-label={`نقطة القسمة للعنصر ${index + 1}`}
+                          onBlur={(event) => {
+                            const value = arabicNumber(event.target.value);
+                            if (Number.isFinite(value)) splitAt(index, value);
+                          }}
+                        />
+                        <span className="text-slate-400">ث</span>
+                      </label>
+                    </div>
                   </div>
                 ))}
               </div>
