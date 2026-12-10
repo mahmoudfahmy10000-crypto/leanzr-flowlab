@@ -4,10 +4,10 @@ import { buttonClass, ghostButtonClass } from './Shell.tsx';
 export interface KioskStep {
   elementId: string;
   name: string;
-  notes?: string;
-  photo?: string;
+  notes?: string | null;
+  photo?: string | null;
   taskCode?: string | null;
-  classification?: 'VA' | 'NVAR' | 'NVA' | 'walk' | 'wait';
+  classification?: 'VA' | 'NVAR' | 'NVA' | 'walk' | 'wait' | null;
   standardTime: number | null;
   cumulativeTime: number | null;
 }

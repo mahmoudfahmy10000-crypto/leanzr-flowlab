@@ -8,7 +8,7 @@ import {
 
 const ratingBadge = {
   low: 'bg-emerald-500/20 text-emerald-300',
-  medium: 'bg-amber-500/20 text-amber-300',
+  moderate: 'bg-amber-500/20 text-amber-300',
   high: 'bg-rose-500/20 text-rose-300',
 };
 

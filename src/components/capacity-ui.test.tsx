@@ -60,7 +60,10 @@ test('the schedule is shown in Arabic, with the engine rate and the run volume',
   assert.match(html, /MOD-B/);
 });
 
-test('a part number that misses its due date is called out, and one that beats it says so', () => {
+test('a part number that misses its due date is called out, and one that beats it says so', (t) => {
+  // The screen starts the run on the day it is opened, so the day is pinned here: on 9 Dec 2026 the
+  // run spills one working day past MOD-A's due date, and beats MOD-B's by seven.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-09T08:00:00Z') });
   // The optimiser runs MOD-B first, so MOD-A is the one that spills into the next day.
   const html = render(shortDay({ models: [{ ...models[0], dueDate: '2026-12-09' }, { ...models[1], dueDate: '2026-12-20' }] }));
   assert.match(html, /متأخر عن ميعاد التسليم: MOD-A/, 'the red banner names the late part number');
@@ -74,7 +77,9 @@ test('with no cycle time the days are dashes and the screen says why', () => {
   assert.doesNotMatch(html, /ديسمبر ٢٠٢٦<\/span>/, 'no delivery day is promised');
 });
 
-test('a run that lands on its due date says so instead of claiming zero days early', () => {
+test('a run that lands on its due date says so instead of claiming zero days early', (t) => {
+  // One model, one working day of work, started on the due date itself.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-09T08:00:00Z') });
   const html = render(project({ models: [{ ...models[0], dueDate: '2026-12-09' }] }));
   assert.match(html, /في الميعاد بالظبط/);
   assert.doesNotMatch(html, /٠ يوم شغل/);
