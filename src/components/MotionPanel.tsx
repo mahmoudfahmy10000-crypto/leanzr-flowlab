@@ -316,7 +316,7 @@ export function MotionPanel({
                 <tr key={motion.id} className="border-t border-slate-800">
                   <td className="py-1">{motion.labelAr}</td>
                   <td>{formatNumber(motion.baseSeconds, 3)}</td>
-                  <td>{motion.secondsPerCm > 0 ? formatNumber(motion.secondsPerCm, 3) : '—'}</td>
+                  <td>{motion.secondsPerCm > 0 ? formatNumber(motion.secondsPerCm, 4) : '—'}</td>
                   <td>{motion.secondsPerKg > 0 ? formatNumber(motion.secondsPerKg, 3) : '—'}</td>
                   <td className="text-slate-400">
                     {motion.dod ? (
