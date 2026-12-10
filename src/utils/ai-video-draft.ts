@@ -161,6 +161,7 @@ export function drawTimestampedFrame(video: HTMLVideoElement, timestampSec: numb
 export async function sampleFramesOnePerSecond(
   video: HTMLVideoElement,
   maxFrames = 60,
+  draw: (video: HTMLVideoElement, timestampSec: number) => string | null = drawTimestampedFrame,
 ): Promise<{ durationSec: number; frames: SampledFrame[]; requestBytes: number }> {
   const durationSec = video.duration;
   if (!Number.isFinite(durationSec) || durationSec <= 0) throw new Error('video_not_ready');
@@ -176,7 +177,7 @@ export async function sampleFramesOnePerSecond(
     for (let i = 0; i < count; i++) {
       const t = Math.min(i + 0.5, Math.max(0, durationSec - 0.05));
       await seekVideo(video, t);
-      const dataUrl = drawTimestampedFrame(video, t);
+      const dataUrl = draw(video, t);
       if (dataUrl) frames.push({ timestampSec: Math.round(t * 100) / 100, dataUrl });
     }
   } finally {

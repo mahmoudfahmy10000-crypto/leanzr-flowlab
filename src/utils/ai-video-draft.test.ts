@@ -1,6 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildElementsFromAiDraft, type AiDraftElement, type SampledFrame } from './ai-video-draft.ts';
+import { buildElementsFromAiDraft, sampleFramesOnePerSecond, type AiDraftElement, type SampledFrame } from './ai-video-draft.ts';
+
+/** A video element stand-in: seeking fires 'seeked' on the next microtask, like a real decoder. */
+function fakeVideo(duration: number) {
+  let time = 0;
+  const listeners: Record<string, Array<() => void>> = {};
+  const fire = (type: string) => queueMicrotask(() => (listeners[type] ?? []).forEach((fn) => fn()));
+  return {
+    duration,
+    videoWidth: 1280,
+    videoHeight: 720,
+    paused: true,
+    get currentTime() {
+      return time;
+    },
+    set currentTime(value: number) {
+      time = value;
+      fire('seeked');
+    },
+    addEventListener(type: string, fn: () => void) {
+      (listeners[type] ??= []).push(fn);
+    },
+    removeEventListener(type: string, fn: () => void) {
+      listeners[type] = (listeners[type] ?? []).filter((item) => item !== fn);
+    },
+  } as unknown as HTMLVideoElement;
+}
 
 const frames: SampledFrame[] = [
   { timestampSec: 0, dataUrl: 'data:image/jpeg;base64,AAAA' },
@@ -51,4 +77,21 @@ test('a span that lands on a float artefact is stored to two places, not sevente
   );
   assert.deepEqual(elements[0].cycles, [1.7]);
   assert.deepEqual(elements[0].videoMarks, [{ startSec: 3.4, endSec: 5.1, cycleIndex: 0 }]);
+});
+
+test('frames are sampled one per second, not spread evenly, and the clip is capped at 60', async () => {
+  const seen: number[] = [];
+  const draw = (_video: HTMLVideoElement, t: number) => {
+    seen.push(t);
+    return 'data:image/jpeg;base64,AAAA';
+  };
+  const clip = await sampleFramesOnePerSecond(fakeVideo(12.13), 60, draw);
+  assert.equal(clip.frames.length, 12, 'a 12 s clip gives 12 frames, one per second');
+  assert.deepEqual(seen.slice(0, 3), [0.5, 1.5, 2.5], 'each frame sits at the middle of its own second');
+  assert.equal(clip.frames.at(-1)?.timestampSec, 11.5, 'the last frame is inside the clip, not past its end');
+  assert.ok(clip.requestBytes > 0, 'the request size is measured, so the screen can show the cost');
+
+  const long = await sampleFramesOnePerSecond(fakeVideo(300), 60, () => 'data:image/jpeg;base64,AAAA');
+  assert.equal(long.frames.length, 60, 'a five-minute clip is capped at 60 frames');
+  assert.equal(long.durationSec, 300, 'the real duration is still reported');
 });
