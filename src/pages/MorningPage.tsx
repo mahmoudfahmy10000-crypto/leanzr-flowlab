@@ -130,6 +130,7 @@ export function MorningPage({ projectId, onSignOut }: { projectId: string; onSig
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <LanguageToggle />
+            <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/blocks`)}>بلوكات الخط</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/board`)}>{t('Line board')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/skills`)}>{t('Skill matrix')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}/ladder`)}>{t('Headcount ladder')}</button>
