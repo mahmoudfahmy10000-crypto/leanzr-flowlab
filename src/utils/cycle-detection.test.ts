@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   MIN_MOTION, autocorrelation, cycleBoundaries, cyclesFromBoundaries, detectPeriod, frameDifference,
-  motionSignalFromFrames, segmentCycles, smooth, type MotionSignal,
+  motionSignalFromFrames, segmentCycles, segmentOperation, smooth, type MotionSignal,
 } from './cycle-detection.ts';
 
 /** A repeating cycle: the operator moves for `busyFraction` of the cycle, then the hand rests. */
@@ -150,4 +150,51 @@ test('cycle times come from consecutive boundaries, and one boundary is not a cy
   assert.deepEqual(cycles, [2.4, 2.4]);
   assert.equal(stats!.averageSec, 2.4);
   assert.equal(stats!.spreadSec, 0);
+});
+
+test('a single operation is cut at its pauses, not forced into cycles', () => {
+  // Four busy stretches with a short pause between them, like reach, lift, tuck, release.
+  const fps = 10;
+  const plan = [4.5, 1.5, 2.5, 2.0, 0.6];  // busy seconds, then pauses of 0.5 s between them
+  const values: number[] = [];
+  const push = (seconds: number, level: number) => {
+    for (let i = 0; i < Math.round(seconds * fps); i++) values.push(level);
+  };
+  push(plan[0], 0.2); push(0.5, 0.01);
+  push(plan[1], 0.2); push(0.5, 0.01);
+  push(plan[2], 0.2); push(0.5, 0.01);
+  push(plan[3], 0.2); push(0.5, 0.01);
+  push(plan[4], 0.2);
+  const signal = { values, fps, startSec: 0 };
+  const operation = segmentOperation(signal)!;
+  assert.ok(operation, 'an operation with pauses is segmented');
+  assert.ok(operation.boundaries.length >= 4, `got ${operation.boundaries.length} boundaries`);
+  const starts = operation.elements.map((element) => element.startSec);
+  assert.ok(starts.some((value) => Math.abs(value - 5) <= 0.2), `a boundary near 5 s, got ${starts}`);
+  assert.ok(starts.some((value) => Math.abs(value - 7) <= 0.2), `a boundary near 7 s, got ${starts}`);
+  assert.ok(starts.some((value) => Math.abs(value - 10) <= 0.2), `a boundary near 10 s, got ${starts}`);
+  const total = operation.elements.reduce((sum, element) => sum + element.durationSec, 0);
+  assert.ok(total > 0 && total <= values.length / fps + 0.1, 'elements cover the clip');
+});
+
+test('a clip with no pause at all is not invented into elements', () => {
+  const values = Array.from({ length: 100 }, () => 0.2);
+  assert.equal(segmentOperation({ values, fps: 10, startSec: 0 }), null);
+});
+
+test('a weak or unsteady repeat is not called a clear rhythm', () => {
+  // What his own clip produced: correlation 0.38, five "cycles" spreading over 1.16 s.
+  const weak = segmentCycles(burstSignal({ fps: 10, periodSec: 2.4, cycles: 5, noise: 0.9 }))!;
+  assert.ok(weak);
+  if (weak.correlation < 0.5) assert.equal(weak.confident, false, 'a weak correlation is not confident');
+
+  // A steady signal still is.
+  const strong = segmentCycles(burstSignal({ fps: 10, periodSec: 2.4, cycles: 25 }))!;
+  assert.equal(strong.confident, true);
+  assert.ok(strong.stats!.count >= 3);
+});
+
+test('too few cycles is an operation, not a rhythm', () => {
+  const short = segmentCycles(burstSignal({ fps: 10, periodSec: 2.4, cycles: 2.2 }))!;
+  if (short && short.stats) assert.ok(short.stats.count < 3 ? !short.confident : true);
 });

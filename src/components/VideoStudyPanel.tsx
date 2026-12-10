@@ -11,10 +11,10 @@ import {
   nextElementId,
 } from '../utils/video-study.ts';
 import { PHOTO_MAX_PX } from '../utils/photo.ts';
-import { segmentCycles, type MotionSignal, type Segmentation } from '../utils/cycle-detection.ts';
+import { segmentCycles, segmentOperation, type MotionSignal, type OperationSegmentation, type Segmentation } from '../utils/cycle-detection.ts';
 import {
-  drawPose, loadPoseLandmarker, reachStats, trackPose, wristMotionSignal,
-  type PoseTrack, type ReachStats,
+  drawPose, loadPoseLandmarker, reachStats, trackPose, trackQuality, wristMotionSignal,
+  type PoseTrack, type ReachStats, type TrackQuality,
 } from '../utils/pose-tracker.ts';
 import type { PoseLandmarker } from '@mediapipe/tasks-vision';
 import { extractMotionSignal } from '../utils/video-signal.ts';
@@ -67,8 +67,12 @@ export function VideoStudyPanel({
   const [cycleSignal, setCycleSignal] = useState<MotionSignal | null>(null);
   const [cycleSource, setCycleSource] = useState<'pose' | 'frames' | null>(null);
   const [poseTrack, setPoseTrack] = useState<PoseTrack | null>(null);
+  const [poseQuality, setPoseQuality] = useState<TrackQuality | null>(null);
   const [poseLoading, setPoseLoading] = useState(false);
   const [poseError, setPoseError] = useState<string | null>(null);
+  const [poseNotice, setPoseNotice] = useState<string | null>(null);
+  const [poseScanning, setPoseScanning] = useState(false);
+  const [operation, setOperation] = useState<OperationSegmentation | null>(null);
   const [poseLoadMs, setPoseLoadMs] = useState<number | null>(null);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [reachByCycle, setReachByCycle] = useState<ReachStats[]>([]);
@@ -200,81 +204,94 @@ export function VideoStudyPanel({
 
   // Deterministic cycle segmentation. No model, no key, no quota: the video is decoded on this
   // device and the rhythm comes out of the motion between frames.
+  /** The default timing path: frame difference. Fast, no model, and the one measured to be accurate. */
   const handleScanCycles = async () => {
     const video = videoRef.current;
     if (!video) return;
     setCycleScanning(true);
     setCycleProgress(0);
-    setPoseError(null);
-    setCycleNotice('جاري تتبع اليد على الفيديو...');
+    setCycleNotice('جاري قراءة الفيديو وحساب الحركة بين الإطارات...');
     try {
-      // Pose first: the wrist path ignores a camera that drifts. If no person is found, the
-      // frame-difference detector takes over, and the screen says which one produced the result.
-      let signal: MotionSignal | null = null;
-      let poseTrackLocal: PoseTrack | null = null;
-      try {
-        if (!landmarkerRef.current) {
-          setPoseLoading(true);
-          const loaded = await loadPoseLandmarker();
-          landmarkerRef.current = loaded.landmarker;
-          setPoseLoadMs(loaded.loadMs);
-          setPoseLoading(false);
-        }
-        const track = await trackPose(video, landmarkerRef.current, {
-          onProgress: (fraction) => setCycleProgress(fraction),
-        });
-        setPoseTrack(track);
-        poseTrackLocal = track;
-        const detectedShare = track.totalFrames ? track.detectedFrames / track.totalFrames : 0;
-        if (detectedShare >= 0.4) {
-          signal = wristMotionSignal(track);
-          if (signal) setCycleSource('pose');
-        } else {
-          setCycleSource('frames');
-          setCycleNotice('مفيش عامل ظاهر في الفيديو كفاية لتتبع اليد؛ هنقسم بالحركة بين الإطارات.');
-        }
-      } catch (poseProblem) {
-        setPoseLoading(false);
-        setPoseError(poseProblem instanceof Error ? poseProblem.message : 'pose_failed');
-        setCycleSource('frames');
-      }
-
-      if (!signal) {
-        signal = await extractMotionSignal(video, {
-          onProgress: (fraction) => setCycleProgress(fraction),
-        });
-        if (cycleSource !== 'frames') setCycleSource('frames');
-      }
-      const extracted = signal;
+      const extracted = await extractMotionSignal(video, { onProgress: (fraction) => setCycleProgress(fraction) });
+      setCycleSignal(extracted);
+      setCycleSource('frames');
       const found = segmentCycles(extracted);
-      if (!found || !found.stats) {
-        setCycleSignal(extracted);
+      if (!found || !found.stats || !found.confident) {
+        // Not a rhythm: no cycle times are shown at all, because a weak repeat would hand him a
+        // standard time built on nothing. The clip is cut into elements at its pauses instead.
         setSegmentation(null);
-        setCycleNotice('مفيش إيقاع واضح في الفيديو: مفيش دورات اتقسمت. جرّب فيديو فيه دورة متكررة بوقفة واضحة، أو اكتب الدورة يدوياً.');
+        setOperation(segmentOperation(extracted));
+        setCycleNotice(found && found.stats
+          ? `الإيقاع مش ثابت: الارتباط ${formatNumber(found.correlation, 2)} على ${formatNumber(found.stats.count, 0)} دورات، والانحراف ${formatNumber(found.stats.spreadSec, 2)} ثانية. الفيديو أشبه بعملية واحدة، فاتقسمت لعناصر عند الوقفات.`
+          : 'مفيش إيقاع متكرر واضح: الفيديو باين إنه عملية واحدة، فاتقسمت لعناصر عند الوقفات. راجعها تحت.');
         return;
       }
-      setCycleSignal(extracted);
+      setOperation(null);
       setSegmentation(found);
       setPeriodInput(String(found.periodSec));
-      if (poseTrackLocal) {
-        const track: PoseTrack = poseTrackLocal;
-        setReachByCycle(found.cycles.map((_, index) => reachStats(
-          track, found.boundaries[index].atSec, found.boundaries[index + 1].atSec,
-        )).filter((value): value is ReachStats => Boolean(value)));
-      } else {
-        setReachByCycle([]);
-      }
-      setCycleNotice(
-        found.confident
-          ? 'الإيقاع واضح. راجع الدورة والحدود، وبعدها أضف الدورات للعنصر.'
-          : 'الإيقاع ضعيف؛ راجع الدورة المكتشفة وعدّلها قبل ما تضيفها.',
-      );
+      setCycleNotice('الإيقاع ثابت. راجع الدورة والحدود، وبعدها أضف الدورات للعنصر.');
     } catch (problem) {
       setCycleNotice(problem instanceof Error && problem.message === 'video_not_ready'
         ? 'انتظر تحميل الفيديو أولاً.'
         : 'تعذر قراءة الفيديو؛ جرّب ملفاً أصغر أو صيغة mp4.');
     } finally {
       setCycleScanning(false);
+      setCycleProgress(0);
+    }
+  };
+
+  /**
+   * The optional pose pass. It has to prove itself on this video before anything is timed from it:
+   * the wrist path must hold together for at least a second, otherwise the frame-difference result
+   * stands and the screen says why.
+   */
+  const handlePoseTrack = async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    setPoseScanning(true);
+    setCycleProgress(0);
+    setPoseError(null);
+    setPoseNotice('جاري تحميل موديل اليد وتتبع الرسغ...');
+    try {
+      if (!landmarkerRef.current) {
+        setPoseLoading(true);
+        const loaded = await loadPoseLandmarker();
+        landmarkerRef.current = loaded.landmarker;
+        setPoseLoadMs(loaded.loadMs);
+        setPoseLoading(false);
+      }
+      const track = await trackPose(video, landmarkerRef.current, { onProgress: (fraction) => setCycleProgress(fraction) });
+      setPoseTrack(track);
+      const quality = trackQuality(track);
+      setPoseQuality(quality);
+      if (!quality.usable) {
+        setPoseNotice(
+          `التتبع ضعيف في الفيديو ده: أطول مقطع ثابت للرسغ ${formatNumber(quality.longestRunSec, 2)} ثانية والحد ثانية واحدة، والإطار اللي فيه جسم ${formatNumber(quality.detectedFrames, 0)} من ${formatNumber(quality.totalFrames, 0)}. مش هنحسب أي وقت من المسار ده؛ النتيجة اللي على الشاشة من فرق الإطارات.`,
+        );
+        return;
+      }
+      const signal = wristMotionSignal(track);
+      if (!signal) {
+        setPoseNotice('مفيش رسغ متتبع؛ النتيجة من فرق الإطارات.');
+        return;
+      }
+      setCycleSignal(signal);
+      setCycleSource('pose');
+      const found = segmentCycles(signal);
+      setSegmentation(found);
+      setOperation(found?.stats ? null : segmentOperation(signal));
+      if (found?.stats) setPeriodInput(String(found.periodSec));
+      setReachByCycle(found?.stats
+        ? found.cycles.map((_, index) => reachStats(track, found.boundaries[index].atSec, found.boundaries[index + 1].atSec))
+          .filter((value): value is ReachStats => Boolean(value))
+        : []);
+      setPoseNotice(`التتبع ثابت ${formatNumber(quality.stableShare * 100, 0)}% من الإطارات، وأطول مقطع ثابت ${formatNumber(quality.longestRunSec, 2)} ثانية. النتيجة دلوقتي من مسار الرسغ.`);
+    } catch (problem) {
+      setPoseLoading(false);
+      setPoseError(problem instanceof Error ? problem.message : 'pose_failed');
+      setPoseNotice('المتصفح ده مش قادر يشغّل موديل اليد؛ النتيجة من فرق الإطارات.');
+    } finally {
+      setPoseScanning(false);
       setCycleProgress(0);
     }
   };
@@ -422,15 +439,17 @@ export function VideoStudyPanel({
       canvas.width = width;
       canvas.height = height;
     }
-    if (!showSkeleton || !poseTrack) {
+    if (!showSkeleton || !poseTrack || !poseQuality?.usable) {
       context.clearRect(0, 0, canvas.width, canvas.height);
       return;
     }
-    let nearest = poseTrack.samples[0];
-    for (const sample of poseTrack.samples) {
-      if (Math.abs(sample.atSec - currentSec) < Math.abs(nearest.atSec - currentSec)) nearest = sample;
+    let nearestIndex = 0;
+    for (let index = 0; index < poseTrack.samples.length; index++) {
+      if (Math.abs(poseTrack.samples[index].atSec - currentSec) < Math.abs(poseTrack.samples[nearestIndex].atSec - currentSec)) nearestIndex = index;
     }
-    drawPose(context, nearest?.landmarks ?? null, canvas.width, canvas.height);
+    // A frame the model was guessing at gets no skeleton drawn on it.
+    const stable = poseQuality.stableMask[nearestIndex] ?? false;
+    drawPose(context, stable ? poseTrack.samples[nearestIndex].landmarks : null, canvas.width, canvas.height);
   }, [showSkeleton, poseTrack, currentSec]);
 
   return (
@@ -581,7 +600,7 @@ export function VideoStudyPanel({
       {videoUrl && (
         <div className="space-y-2 rounded-lg border border-emerald-700/50 bg-slate-950/60 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <strong className="text-emerald-300">تقطيع الدورات من الفيديو (بدون موديل ولا مفتاح)</strong>
+            <strong className="text-emerald-300">تقطيع الدورات من الفيديو (تتبع اليد على جهازك)</strong>
             <div className="flex flex-wrap items-center gap-1.5">
               <button type="button" className={buttonClass} disabled={cycleScanning} onClick={() => void handleScanCycles()}>
                 {cycleScanning ? `جاري القراءة ${formatNumber(Math.round(cycleProgress * 100), 0)}%` : 'احسب الدورات'}
@@ -596,26 +615,33 @@ export function VideoStudyPanel({
               <button type="button" className={ghostButtonClass} disabled={!cycleSignal || cycleScanning} onClick={recomputeWithPeriod}>
                 احسب بالدورة دي
               </button>
+              <button type="button" className={ghostButtonClass} disabled={poseScanning || cycleScanning} onClick={() => void handlePoseTrack()}>
+                {poseScanning ? `تتبع اليد ${formatNumber(Math.round(cycleProgress * 100), 0)}%` : 'تتبع اليد (اختياري)'}
+              </button>
             </div>
           </div>
           <p className="text-[10px] text-slate-400">
             الفيديو بيتقري على جهازك ومش بيتبعت لأي خدمة. الحدود بتتحط عند أقل لحظة حركة في الدورة، يعني لحظة رجوع الإيد لبداية الشغل.
           </p>
+          <p className="rounded border border-amber-600/40 bg-amber-950/30 p-1.5 text-[10px] text-amber-200">
+            ثبّت الموبايل على حامل وخلي العامل كله جوّه الكادر: الكاميرا اللي بتتحرك أو الجسم المقطوع بيخرّبوا التوقيت.
+          </p>
           <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-400">
             <label className="flex items-center gap-1.5">
               <input
-                type="checkbox" checked={showSkeleton} disabled={!poseTrack}
+                type="checkbox" checked={showSkeleton} disabled={!poseQuality?.usable}
                 onChange={(event) => setShowSkeleton(event.target.checked)}
               />
               إظهار هيكل العامل ونقاط الرسغ
             </label>
-            {poseTrack && (
-              <span>
-                اتتبع {formatNumber(poseTrack.detectedFrames, 0)} من {formatNumber(poseTrack.totalFrames, 0)} إطار
-                {poseTrack.workingWrist ? ` · اليد الشغالة: ${poseTrack.workingWrist === 'left' ? 'الشمال' : 'اليمين'}` : ''}
+            {poseQuality && (
+              <span className={poseQuality.usable ? 'text-emerald-300' : 'text-amber-300'}>
+                {poseQuality.usable ? 'التتبع مقبول' : 'التتبع ضعيف في الفيديو ده'} · جسم في {formatNumber(poseQuality.detectedFrames, 0)} من {formatNumber(poseQuality.totalFrames, 0)} إطار
+                {' · '}مسار ثابت {formatNumber(poseQuality.stableShare * 100, 0)}% · أطول مقطع ثابت {formatNumber(poseQuality.longestRunSec, 2)} {t('s')}
               </span>
             )}
           </div>
+          {poseNotice && <p className="text-[10px] text-sky-300">{poseNotice}</p>}
           <p className="text-[10px] text-slate-500">
             تتبع اليد بيشتغل بموديل صغير جوّه المتصفح (MediaPipe PoseLandmarker lite، ٥٫٥ ميجا) ووقت التشغيل بتاعه (١٤ ميجا) بيتحملوا من سيرفرنا أول مرة بس. بعد كده بيشتغل على الجهاز بدون إنترنت ومفيش أي مفتاح ولا حساب ولا تكلفة لكل استخدام.
             {poseLoadMs !== null ? ` أول تحميل وتشغيل خد ${formatNumber(Math.round(poseLoadMs / 100) / 10, 1)} ثانية على الجهاز ده.` : ''}
@@ -669,6 +695,24 @@ export function VideoStudyPanel({
                 {targetElement ? `أضف ${formatNumber(segmentation.cycles.length, 0)} دورة للعنصر: ${targetElement.name}` : 'اختر عنصراً أولاً'}
               </button>
             </>
+          )}
+          {operation && operation.elements.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-slate-400">عناصر العملية (من الوقفات، مش دورات متكررة)</div>
+              <div className="space-y-0.5">
+                {operation.elements.map((element, index) => (
+                  <div key={index} className="flex items-center justify-between rounded border border-slate-800 px-1.5 py-1">
+                    <span className="text-slate-300">عنصر {formatNumber(index + 1, 0)}</span>
+                    <span className="font-mono text-slate-100">
+                      {formatNumber(element.startSec, 2)} – {formatNumber(element.endSec, 2)} {t('s')} · {formatNumber(element.durationSec, 2)} {t('s')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] text-slate-500">
+                العناصر دي مش مسمّاة. التسمية بتيجي من قالب محفوظ للعملية: تسمّي العناصر مرة واحدة، والتطبيق بيرجع يوزّع نفس الأسماء بنفس الترتيب على الفيديو الجاي.
+              </p>
+            </div>
           )}
           {cycleNotice && <p className="text-sky-300">{cycleNotice}</p>}
         </div>

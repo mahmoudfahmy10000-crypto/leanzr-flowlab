@@ -254,3 +254,66 @@ export function drawPose(
     context.fill();
   }
 }
+
+/** A wrist jump bigger than this share of the frame width is a tracking glitch, not a movement. */
+export const JUMP_FRACTION = 0.08;
+/** A wrist path has to hold together this long before anything is timed from it. */
+export const MIN_STABLE_RUN_SEC = 1;
+
+export interface TrackQuality {
+  /** Share of sampled frames where the wrist was part of a continuous, jump-free path. */
+  stableShare: number;
+  /** The longest continuous stable stretch, in seconds. */
+  longestRunSec: number;
+  /** Frames the model found a body in, out of the frames sampled. */
+  detectedFrames: number;
+  totalFrames: number;
+  /** True only when a wrist path holds together long enough to time work from. */
+  usable: boolean;
+  /** Which frames belong to a stable run, so nothing is drawn where the model is guessing. */
+  stableMask: boolean[];
+}
+
+/**
+ * How much the tracking can be trusted, measured rather than assumed.
+ *
+ * Finding a body is not tracking it: on close-up footage the model keeps finding a person while the
+ * wrist jumps around, and a jump read as movement would invent a fast motion that never happened.
+ * So a frame counts only if the wrist moved no more than 8% of the frame width since the previous
+ * stable frame, and the path only counts if it holds together for at least a second.
+ */
+export function trackQuality(track: PoseTrack, wrist: 'left' | 'right' | null = track.workingWrist): TrackQuality {
+  const index = wrist === 'left' ? LEFT_WRIST : RIGHT_WRIST;
+  const stableMask: boolean[] = [];
+  let previous: PosePoint | null = null;
+  let run = 0;
+  let longest = 0;
+  let stable = 0;
+  for (const sample of track.samples) {
+    const point = sample.landmarks?.[index] ?? null;
+    const jump: number | null = point && previous
+      ? Math.hypot((point.x - previous.x) * track.width, (point.y - previous.y) * track.height) / (track.width || 1)
+      : null;
+    const ok = Boolean(point) && (jump === null || jump <= JUMP_FRACTION);
+    stableMask.push(ok);
+    if (ok) {
+      stable += 1;
+      run += 1;
+      longest = Math.max(longest, run);
+      previous = point;
+    } else {
+      run = 0;
+      previous = point && jump !== null && jump <= JUMP_FRACTION ? point : null;
+    }
+  }
+  const total = track.samples.length || 1;
+  const longestRunSec = Math.round((longest / track.fps) * 100) / 100;
+  return {
+    stableShare: Math.round((stable / total) * 100) / 100,
+    longestRunSec,
+    detectedFrames: track.detectedFrames,
+    totalFrames: track.totalFrames,
+    usable: longestRunSec >= MIN_STABLE_RUN_SEC,
+    stableMask,
+  };
+}

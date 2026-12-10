@@ -66,8 +66,18 @@ export const MIN_MOTION = 0.0015;
 export const MIN_PERIOD_SEC = 0.8;
 /** A cycle longer than this is not a repeating operation. */
 export const MAX_PERIOD_SEC = 120;
-/** Below this the repeat is too weak to claim without the engineer looking at it. */
-export const CONFIDENT_CORRELATION = 0.35;
+/**
+ * Below this the repeat is too weak to claim without the engineer looking at it.
+ *
+ * 0.35 was too generous: Mahmoud's own 12 s clip of a single washing-machine operation came back at
+ * 0.38 with five "cycles" whose times spread over 1.16 s. That is not a rhythm, and calling it one
+ * would have handed him a standard time built on nothing.
+ */
+export const CONFIDENT_CORRELATION = 0.5;
+/** A rhythm also has to be steady: the spread may not exceed this share of the average cycle. */
+export const MAX_SPREAD_SHARE = 0.15;
+/** Fewer complete cycles than this is an operation, not a repeating job. */
+export const MIN_CONFIDENT_CYCLES = 3;
 
 export const round2 = (value: number) => Math.round(value * 100) / 100;
 
@@ -312,12 +322,100 @@ export function segmentCycles(
   if (!periodSec) return null;
   const boundaries = cycleBoundaries(signal, periodSec);
   const { cycles, stats } = cyclesFromBoundaries(boundaries);
+  // A cycle claim needs all three: a real repeat, enough cycles to be a rhythm, and times that hold
+  // together. Any one of them failing means this is an operation with pauses, not a repeating job.
+  const steady = Boolean(stats) && stats!.averageSec > 0 && stats!.spreadSec / stats!.averageSec <= MAX_SPREAD_SHARE;
+  const enough = Boolean(stats) && stats!.count >= MIN_CONFIDENT_CYCLES;
   return {
     periodSec: round2(periodSec),
     correlation: detected?.correlation ?? 0,
-    confident: detected?.confident ?? false,
+    confident: Boolean(detected?.confident) && steady && enough,
     boundaries,
     cycles,
     stats,
   };
+}
+
+/** One stretch of work between two pauses: the app calls these elements, not cycles. */
+export interface OperationElement {
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  /** How much the hand moved inside this stretch, 0..1, for the screen to show beside the time. */
+  motion: number;
+}
+
+export interface OperationSegmentation {
+  boundaries: CycleBoundary[];
+  elements: OperationElement[];
+  /** True when the clip looks like one operation rather than a repeated cycle. */
+  singleOperation: boolean;
+}
+
+/**
+ * Elements of a single operation.
+ *
+ * A clip of one cycle of work has no repeating period to find, but it does have pauses: the hand
+ * stops between reaching, lifting, tucking and letting go. Those pauses are the element boundaries,
+ * which is what a study needs. The same dip rule as the cycle detector is used, with a minimum gap
+ * between boundaries instead of a period, and no threshold is adjusted per clip: the settings are
+ * fixed here so the same footage gives the same answer twice.
+ */
+export function segmentOperation(
+  signal: MotionSignal,
+  options: { minGapSec?: number; minElementSec?: number; thresholdFraction?: number } = {},
+): OperationSegmentation | null {
+  const { values, fps } = signal;
+  if (values.length < 4) return null;
+  const smoothed = smooth(values, 3);
+  const highest = Math.max(...smoothed);
+  const lowest = Math.min(...smoothed);
+  if (highest - lowest < MIN_MOTION) return null;
+  const threshold = lowest + (options.thresholdFraction ?? 0.3) * (highest - lowest);
+  const minRun = Math.max(2, Math.round(fps * 0.1));
+  const minGap = Math.max(2, Math.round((options.minGapSec ?? 0.4) * fps));
+
+  const dips: { index: number; depth: number }[] = [];
+  let runStart: number | null = null;
+  let runLow = 0;
+  for (let i = 0; i < smoothed.length; i++) {
+    if (smoothed[i] <= threshold) {
+      if (runStart === null) { runStart = i; runLow = smoothed[i]; }
+      else runLow = Math.min(runLow, smoothed[i]);
+    } else if (runStart !== null) {
+      if (i - runStart >= minRun) dips.push({ index: i, depth: runLow });
+      runStart = null;
+    }
+  }
+  const kept: { index: number; depth: number }[] = [];
+  for (const dip of dips) {
+    if (!kept.length || dip.index - kept[kept.length - 1].index >= minGap) kept.push(dip);
+    else if (dip.depth < kept[kept.length - 1].depth) kept[kept.length - 1] = dip;
+  }
+  if (kept.length < 2) return null;
+
+  const boundaries: CycleBoundary[] = kept.map((dip) => ({
+    atSec: round2(dip.index / fps),
+    motion: round2(dip.depth),
+  }));
+  const endSec = round2(values.length / fps);
+  const minElement = options.minElementSec ?? 0.3;
+  const elements: OperationElement[] = [];
+  for (let i = 1; i < boundaries.length; i++) {
+    const startSec = boundaries[i - 1].atSec;
+    const stopSec = boundaries[i].atSec;
+    if (stopSec - startSec < minElement) continue;
+    let motion = 0;
+    let count = 0;
+    for (let f = Math.round(startSec * fps); f < Math.round(stopSec * fps) && f < smoothed.length; f++) {
+      motion += smoothed[f];
+      count += 1;
+    }
+    elements.push({ startSec, endSec: stopSec, durationSec: round2(stopSec - startSec), motion: round2(count ? motion / count : 0) });
+  }
+  const last = boundaries[boundaries.length - 1].atSec;
+  if (endSec - last >= minElement) {
+    elements.push({ startSec: last, endSec, durationSec: round2(endSec - last), motion: round2(lowest) });
+  }
+  return { boundaries, elements, singleOperation: true };
 }
