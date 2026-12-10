@@ -45,7 +45,7 @@ export function FmeaPanel({ project }: { project: FlowProject }) {
         id: `fmea-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         stepCode: task.code,
         stepName: task.name,
-        stationCode: task.stationId ? stationById.get(task.stationId) : undefined,
+        stationCode: task.assignedStationId ? stationById.get(task.assignedStationId) : undefined,
         failureMode: failureMode.trim(),
         controlAction: controlAction.trim() || undefined,
         severity,

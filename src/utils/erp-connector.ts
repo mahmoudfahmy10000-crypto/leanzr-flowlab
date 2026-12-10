@@ -20,7 +20,7 @@ export function exportOdooRoutingCsv(project: FlowProject): string {
   const stationById = new Map(project.stations.map((s) => [s.id, s]));
   const header = ['sequence', 'name', 'workcenter_id/name', 'time_mode', 'time_cycle_manual', 'note'];
   const rows = project.tasks.map((task, idx) => {
-    const st = task.stationId ? stationById.get(task.stationId) : undefined;
+    const st = task.assignedStationId ? stationById.get(task.assignedStationId) : undefined;
     const workcenter = st ? `${st.code} - ${st.name}` : 'Unassigned';
     const minutes = Math.round((task.duration / 60) * 1000) / 1000;
     return [
@@ -44,7 +44,7 @@ export function exportSapRoutingCsv(project: FlowProject): string {
   const header = ['PLNNR', 'VORNR', 'ARBPL', 'LTXA1', 'BMSCH', 'VGW02', 'VGE02'];
   const groupCode = (project.partNumber || project.name || 'FLOWLAB').slice(0, 18);
   const rows = project.tasks.map((task, idx) => {
-    const st = task.stationId ? stationById.get(task.stationId) : undefined;
+    const st = task.assignedStationId ? stationById.get(task.assignedStationId) : undefined;
     const opNum = String((idx + 1) * 10).padStart(4, '0');
     return [
       groupCode,

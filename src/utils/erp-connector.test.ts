@@ -8,7 +8,7 @@ const sampleProject = {
   name: 'Pump Line',
   partNumber: 'PMP-100',
   stations: [{ id: 's1', code: 'ST-01', name: 'Base Assembly', operators: 1 }],
-  tasks: [{ id: 't1', code: 'OP-010', name: 'Fit gasket', duration: 30, predecessors: [], stationId: 's1', category: 'VA' }],
+  tasks: [{ id: 't1', code: 'OP-010', name: 'Fit gasket', duration: 30, predecessors: [], assignedStationId: 's1', category: 'VA' }],
 } as unknown as FlowProject;
 
 test('exportOdooRoutingCsv formats sequence and minutes for Odoo mrp.routing.workcenter', () => {

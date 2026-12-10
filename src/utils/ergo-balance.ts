@@ -62,7 +62,7 @@ export function scoreStationErgo(input: StationErgoInput): StationErgoScore {
     rating = 'high';
     actionLevelAr = 'إجهاد عالٍ — يلزم تدوير كل ساعتين وتحسين هندسي';
   } else if (score >= 4) {
-    rating = 'medium';
+    rating = 'moderate';
     actionLevelAr = 'إجهاد متوسط — يفضل التدوير ومراجعة الوضعية';
   }
 
