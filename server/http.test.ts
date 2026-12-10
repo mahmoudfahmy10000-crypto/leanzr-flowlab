@@ -299,6 +299,9 @@ test('every response carries the security headers, and the app still loads its o
     assert.ok(page.headers['strict-transport-security'], 'HSTS should be set');
     // the policy must not block the built app's own script
     assert.match(String(page.headers['content-security-policy']), /script-src 'self'/);
+    // the video study plays a file from the engineer's device through a blob URL; without this the
+    // browser refuses to load the video and the whole video path is dead in production only.
+    assert.match(String(page.headers['content-security-policy']), /media-src 'self' blob:/);
   } finally {
     await app.close();
   }

@@ -129,7 +129,8 @@ export function geminiAiDraftGateway(config: { apiKey: string; model?: string })
       const prompt = [
         `You are an Industrial Engineering Time & Motion Study specialist.`,
         `Below are ${input.frames.length} ordered keyframes sampled from a ${input.durationSec}s workstation video.`,
-        `Segment the full cycle into sequential work elements covering 0 to ${input.durationSec} seconds.`,
+        `If the same work cycle repeats in the video, segment ONE complete cycle only: the elements must not span more than one cycle.`,
+        `Otherwise segment the whole clip into sequential work elements covering 0 to ${input.durationSec} seconds.`,
         langInstruction,
         `Return ONLY a JSON object with key "elements" containing an array of objects:`,
         `{ "name": string, "startSec": number, "endSec": number, "classification": "VA"|"NVAR"|"NVA"|"walk"|"wait", "notes": string }`,
@@ -146,19 +147,34 @@ export function geminiAiDraftGateway(config: { apiKey: string; model?: string })
         });
       }
 
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              temperature: 0.2,
+              responseMimeType: 'application/json',
+            },
+          }),
+        });
+      } catch {
+        // The request never reached Google: that is a network fact, not a bad key.
+        throw new AiDraftError(502, 'ai_provider_unreachable');
+      }
 
       if (!response.ok) {
+        // A rejected key, a rate limit and a provider fault are three different things to the person
+        // on the screen, so they do not collapse into one message. The provider's text is read only to
+        // tell a bad key from a bad request; it is never sent back to the browser.
+        const detail = await response.text().catch(() => '');
+        if (response.status === 401 || response.status === 403 || /api[ _-]?key/i.test(detail)) {
+          throw new AiDraftError(502, 'ai_key_rejected');
+        }
+        if (response.status === 429) throw new AiDraftError(502, 'ai_rate_limited');
+        if (response.status === 400) throw new AiDraftError(502, 'ai_request_rejected');
         throw new AiDraftError(502, 'ai_provider_failed');
       }
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StudyElementPayload } from '../api.ts';
-import { Banner, buttonClass, ghostButtonClass } from './Shell.tsx';
+import { Banner, buttonClass, ghostButtonClass, inputClass } from './Shell.tsx';
 import {
   STUDY_PAYLOAD_WARN_BYTES,
   adaptiveFrameQuality,
@@ -11,6 +11,9 @@ import {
   nextElementId,
 } from '../utils/video-study.ts';
 import { PHOTO_MAX_PX } from '../utils/photo.ts';
+import { segmentCycles, type MotionSignal, type Segmentation } from '../utils/cycle-detection.ts';
+import { extractMotionSignal } from '../utils/video-signal.ts';
+import { useI18n } from '../i18n/index.tsx';
 import { api, ApiRequestError } from '../api.ts';
 import {
   buildElementsFromAiDraft,
@@ -42,6 +45,7 @@ export function VideoStudyPanel({
   onUpdateElements: (next: StudyElementPayload[]) => void;
   onPatchElement: (id: string, changes: Partial<StudyElementPayload>) => void;
 }) {
+  const { t, formatNumber } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string>('');
@@ -55,6 +59,12 @@ export function VideoStudyPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiDraft, setAiDraft] = useState<{ elements: AiDraftElement[]; frames: SampledFrame[] } | null>(null);
+  const [cycleSignal, setCycleSignal] = useState<MotionSignal | null>(null);
+  const [segmentation, setSegmentation] = useState<Segmentation | null>(null);
+  const [cycleScanning, setCycleScanning] = useState(false);
+  const [cycleProgress, setCycleProgress] = useState(0);
+  const [cycleNotice, setCycleNotice] = useState<string | null>(null);
+  const [periodInput, setPeriodInput] = useState('');
 
   useEffect(() => {
     return () => {
@@ -94,6 +104,10 @@ export function VideoStudyPanel({
     () => elements.find((el) => el.id === activeId) ?? null,
     [elements, activeId],
   );
+  // A study that already has elements but nothing selected would make every video action say
+  // "pick an element first" on a screen where there is only one to pick. The first element is the
+  // target until the engineer picks another.
+  const targetElement = activeElement ?? elements[0] ?? null;
 
   const payloadWarn = useMemo(
     () => estimateElementsBytes(elements) > STUDY_PAYLOAD_WARN_BYTES,
@@ -159,16 +173,82 @@ export function VideoStudyPanel({
 
   const handleCapturePhoto = useCallback(() => {
     const video = videoRef.current;
-    if (!video || !activeId) return;
+    if (!video || !targetElement) return;
     const quality = adaptiveFrameQuality(elements);
     const frame = captureVideoFrame(video, PHOTO_MAX_PX, quality);
     if (!frame) {
       setNotice('انتظر تحميل إطار الفيديو أولاً قبل التقاط الصورة.');
       return;
     }
-    onPatchElement(activeId, { photo: frame });
+    onPatchElement(targetElement.id, { photo: frame });
     setNotice('تم حفظ لقطة الإطار للخطوة وستظهر تلقائياً في ورقة الـ SOP.');
-  }, [activeId, elements, onPatchElement]);
+  }, [targetElement, elements, onPatchElement]);
+
+  // Deterministic cycle segmentation. No model, no key, no quota: the video is decoded on this
+  // device and the rhythm comes out of the motion between frames.
+  const handleScanCycles = async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    setCycleScanning(true);
+    setCycleProgress(0);
+    setCycleNotice('جاري قراءة الفيديو وحساب الحركة بين الإطارات...');
+    try {
+      const extracted = await extractMotionSignal(video, {
+        onProgress: (fraction) => setCycleProgress(fraction),
+      });
+      const found = segmentCycles(extracted);
+      if (!found || !found.stats) {
+        setCycleSignal(extracted);
+        setSegmentation(null);
+        setCycleNotice('مفيش إيقاع واضح في الفيديو: مفيش دورات اتقسمت. جرّب فيديو فيه دورة متكررة بوقفة واضحة، أو اكتب الدورة يدوياً.');
+        return;
+      }
+      setCycleSignal(extracted);
+      setSegmentation(found);
+      setPeriodInput(String(found.periodSec));
+      setCycleNotice(
+        found.confident
+          ? 'الإيقاع واضح. راجع الدورة والحدود، وبعدها أضف الدورات للعنصر.'
+          : 'الإيقاع ضعيف؛ راجع الدورة المكتشفة وعدّلها قبل ما تضيفها.',
+      );
+    } catch (problem) {
+      setCycleNotice(problem instanceof Error && problem.message === 'video_not_ready'
+        ? 'انتظر تحميل الفيديو أولاً.'
+        : 'تعذر قراءة الفيديو؛ جرّب ملفاً أصغر أو صيغة mp4.');
+    } finally {
+      setCycleScanning(false);
+      setCycleProgress(0);
+    }
+  };
+
+  const recomputeWithPeriod = () => {
+    if (!cycleSignal) return;
+    const period = Number(periodInput);
+    if (!Number.isFinite(period) || period <= 0) {
+      setCycleNotice('اكتب دورة أكبر من صفر بالثواني.');
+      return;
+    }
+    const found = segmentCycles(cycleSignal, { periodSec: period });
+    setSegmentation(found);
+    setCycleNotice(found?.stats
+      ? 'اتحسبت الدورات بالدورة اللي كتبتها. شوف الإيقاع تحت قبل ما تضيفه.'
+      : 'بالدورة دي مفيش حدود اتقسمت؛ جرّب رقم قريب من الدورة المكتشفة.');
+  };
+
+  const applyCyclesToElement = () => {
+    if (!segmentation || !segmentation.cycles.length || !targetElement) return;
+    const existing = targetElement.cycles.length;
+    const marks = segmentation.cycles.map((_, index) => ({
+      startSec: segmentation.boundaries[index].atSec,
+      endSec: segmentation.boundaries[index + 1].atSec,
+      cycleIndex: existing + index,
+    }));
+    onPatchElement(targetElement.id, {
+      cycles: [...targetElement.cycles, ...segmentation.cycles],
+      videoMarks: [...(targetElement.videoMarks ?? []), ...marks],
+    });
+    setCycleNotice(`اتضافت ${formatNumber(segmentation.cycles.length, 0)} دورة للعنصر «${targetElement.name}» بنفس طريقة الدراسة اليدوية.`);
+  };
 
   const handleAiDraft = async () => {
     const video = videoRef.current;
@@ -190,8 +270,19 @@ export function VideoStudyPanel({
         setNotice(`تم اقتراح ${result.elements.length} خطوات — راجعها واضغط اعتماد لإضافتها للدراسة.`);
       }
     } catch (problem) {
-      if (problem instanceof ApiRequestError && problem.code === 'ai_not_configured') {
-        setNotice('ميزة AI Draft تحتاج ضبط GEMINI_API_KEY في ملف .env على الخادم (غير مفعلة في وضع Demo المحلي).');
+      const code = problem instanceof ApiRequestError ? problem.code : '';
+      if (code === 'ai_not_configured') {
+        setNotice('التقطيع بالذكاء الاصطناعي محتاج مفتاح Gemini مضبوط على الخادم في المتغير GEMINI_API_KEY، وهو مش مضبوط دلوقتي.');
+      } else if (code === 'ai_key_rejected') {
+        setNotice('الخادم بعت المفتاح لـ Gemini والخدمة رفضته؛ المفتاح المضبوط على الخادم غلط أو مش مفعّل.');
+      } else if (code === 'ai_rate_limited') {
+        setNotice('خدمة Gemini رفضت الطلب لتجاوز حد الاستخدام؛ استنى دقيقة وجرّب تاني.');
+      } else if (code === 'ai_provider_unreachable') {
+        setNotice('الخادم مش قادر يوصل لخدمة Gemini؛ جرّب تاني بعد شوية.');
+      } else if (code === 'ai_request_rejected' || code === 'ai_provider_failed') {
+        setNotice('خدمة Gemini ردت بخطأ على الطلب؛ جرّب فيديو أقصر أو أوضح.');
+      } else if (code === 'ai_draft_frames_count_invalid' || code === 'ai_draft_frame_data_invalid') {
+        setNotice('الإطارات اللي اتسحبت من الفيديو مش صالحة؛ جرّب فيديو تاني.');
       } else {
         setNotice('تعذر إتمام التحليل بالذكاء الاصطناعي؛ تحقق من الاتصال بالخادم.');
       }
@@ -215,9 +306,9 @@ export function VideoStudyPanel({
 
   const handleCommitCut = useCallback(() => {
     const video = videoRef.current;
-    if (!video || !activeId) return;
+    if (!video || !targetElement) return;
     const endSec = video.currentTime;
-    const result = appendVideoCut(elements, activeId, markStartSec, endSec);
+    const result = appendVideoCut(elements, targetElement.id, markStartSec, endSec);
     if (!result) {
       setNotice('اجعل نقطة النهاية بعد نقطة البداية بـ 0.05 ثانية على الأقل.');
       return;
@@ -238,10 +329,10 @@ export function VideoStudyPanel({
     setNotice(`تم تسجيل ${result.cut.durationSec}s للخطوة.`);
 
     if (autoAdvance) {
-      const next = nextElementId(nextElements, activeId);
+      const next = nextElementId(nextElements, targetElement.id);
       if (next) onSelectElement(next);
     }
-  }, [activeId, autoAdvance, autoSnapshot, elements, markStartSec, onSelectElement, onUpdateElements]);
+  }, [targetElement, autoAdvance, autoSnapshot, elements, markStartSec, onSelectElement, onUpdateElements]);
 
   useEffect(() => {
     if (!videoUrl) return;
@@ -365,15 +456,15 @@ export function VideoStudyPanel({
             <button
               type="button"
               className={buttonClass}
-              disabled={!activeElement}
+              disabled={!targetElement}
               onClick={handleCommitCut}
             >
-              {activeElement ? `قص وتسجيل: ${activeElement.name} (M)` : 'اختر عنصراً أولاً'}
+              {targetElement ? `قص وتسجيل: ${targetElement.name} (M)` : 'اختر عنصراً أولاً'}
             </button>
             <button
               type="button"
               className={ghostButtonClass}
-              disabled={!activeElement}
+              disabled={!targetElement}
               onClick={handleCapturePhoto}
             >
               لقطة SOP (P)
@@ -401,10 +492,82 @@ export function VideoStudyPanel({
         </>
       )}
 
+      {videoUrl && (
+        <div className="space-y-2 rounded-lg border border-emerald-700/50 bg-slate-950/60 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="text-emerald-300">تقطيع الدورات من الفيديو (بدون موديل ولا مفتاح)</strong>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button type="button" className={buttonClass} disabled={cycleScanning} onClick={() => void handleScanCycles()}>
+                {cycleScanning ? `جاري القراءة ${formatNumber(Math.round(cycleProgress * 100), 0)}%` : 'احسب الدورات'}
+              </button>
+              <label className="flex items-center gap-1">
+                <span className="text-slate-400">الدورة (ث)</span>
+                <input
+                  className={`${inputClass} w-20`} type="number" min="0.2" step="0.05" value={periodInput}
+                  onChange={(event) => setPeriodInput(event.target.value)}
+                />
+              </label>
+              <button type="button" className={ghostButtonClass} disabled={!cycleSignal || cycleScanning} onClick={recomputeWithPeriod}>
+                احسب بالدورة دي
+              </button>
+            </div>
+          </div>
+          <p className="text-[10px] text-slate-400">
+            الفيديو بيتقري على جهازك ومش بيتبعت لأي خدمة. الحدود بتتحط عند أقل لحظة حركة في الدورة، يعني لحظة رجوع الإيد لبداية الشغل.
+          </p>
+          {segmentation && segmentation.stats && (
+            <>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                <div><div className="text-slate-400">الدورة المكتشفة</div><div className="font-mono text-slate-100">{formatNumber(segmentation.periodSec, 2)} {t('s')}</div></div>
+                <div><div className="text-slate-400">قوة التكرار</div><div className={`font-mono ${segmentation.confident ? 'text-emerald-300' : 'text-amber-400'}`}>{formatNumber(segmentation.correlation, 2)}</div></div>
+                <div><div className="text-slate-400">عدد الدورات</div><div className="font-mono text-slate-100">{formatNumber(segmentation.stats.count, 0)}</div></div>
+                <div><div className="text-slate-400">المتوسط</div><div className="font-mono text-slate-100">{formatNumber(segmentation.stats.averageSec, 2)} {t('s')}</div></div>
+                <div><div className="text-slate-400">أقل دورة</div><div className="font-mono text-slate-100">{formatNumber(segmentation.stats.minSec, 2)} {t('s')}</div></div>
+                <div><div className="text-slate-400">أكبر دورة</div><div className="font-mono text-slate-100">{formatNumber(segmentation.stats.maxSec, 2)} {t('s')}</div></div>
+                <div><div className="text-slate-400">الانحراف</div><div className="font-mono text-slate-100">{formatNumber(segmentation.stats.spreadSec, 2)} {t('s')}</div></div>
+                <div><div className="text-slate-400">المدى</div><div className="font-mono text-slate-100">{formatNumber(segmentation.stats.rangeSec, 2)} {t('s')}</div></div>
+              </div>
+              <div>
+                <div className="text-slate-400">إيقاع الدورات (ث)</div>
+                <div className="mt-1 flex h-14 items-end gap-0.5" dir="ltr">
+                  {segmentation.cycles.map((value, index) => {
+                    const low = segmentation.stats!.minSec;
+                    const high = segmentation.stats!.maxSec;
+                    const ratio = high > low ? (value - low) / (high - low) : 0.5;
+                    return (
+                      <div
+                        key={index}
+                        title={`${index + 1}: ${value}s`}
+                        style={{ height: `${20 + ratio * 80}%` }}
+                        className={`min-w-[3px] flex-1 rounded-sm ${value > segmentation.stats!.averageSec ? 'bg-amber-400/80' : 'bg-emerald-500/80'}`}
+                      />
+                    );
+                  })}
+                </div>
+                <div className="mt-1 font-mono text-[10px] leading-4 text-slate-400" dir="ltr">
+                  {segmentation.cycles.slice(0, 60).map((value) => value.toFixed(2)).join(' · ')}
+                  {segmentation.cycles.length > 60 ? ' …' : ''}
+                </div>
+              </div>
+              <button
+                type="button" className={buttonClass} disabled={!targetElement}
+                onClick={applyCyclesToElement}
+              >
+                {targetElement ? `أضف ${formatNumber(segmentation.cycles.length, 0)} دورة للعنصر: ${targetElement.name}` : 'اختر عنصراً أولاً'}
+              </button>
+            </>
+          )}
+          {cycleNotice && <p className="text-sky-300">{cycleNotice}</p>}
+        </div>
+      )}
+
       {aiDraft && (
         <div className="space-y-2 rounded-lg border border-cyan-500/40 bg-slate-950 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <strong className="text-cyan-300">مسودة التقطيع المقترحة بالذكاء الاصطناعي ({aiDraft.elements.length} خطوات)</strong>
+            <span className="w-full text-[10px] text-slate-400">
+              المسودة بتقطّع دورة واحدة كاملة. لو الفيديو فيه أكتر من دورة، اعتمد المسودة وبعدها سجّل الدورات الزيادة بأداة القص اليدوي (تحديد البداية ثم قص وتسجيل).
+            </span>
             <div className="flex gap-2">
               <button type="button" className={buttonClass} onClick={applyAiDraft}>
                 اعتماد وإضافة للدراسة
@@ -419,7 +582,7 @@ export function VideoStudyPanel({
               <li key={idx} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
                 <span className="text-slate-100">{idx + 1}. {item.name}</span>
                 <span className="font-mono text-slate-400">
-                  {formatVideoClock(item.startSec)} – {formatVideoClock(item.endSec)} ({item.durationSec}s · {item.classification})
+                  {formatVideoClock(item.startSec)} – {formatVideoClock(item.endSec)} ({Math.round(item.durationSec * 100) / 100}s · {item.classification})
                 </span>
               </li>
             ))}

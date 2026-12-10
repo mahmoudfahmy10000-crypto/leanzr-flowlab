@@ -104,17 +104,21 @@ export function buildElementsFromAiDraft(
     return best.dataUrl;
   };
 
+  // Two places, the same as the server keeps: a 5.1 - 3.4 span must not reach the study as
+  // 1.6999999999999997.
+  const round2 = (value: number) => Math.round(value * 100) / 100;
+
   return suggestions.map((s) => ({
     id: idFactory(),
     name: s.name,
     rating: 100,
     allowance: 12,
     frequency: 1,
-    cycles: [s.durationSec],
+    cycles: [round2(s.durationSec)],
     classification: s.classification,
     notes: s.notes ? `AI Draft: ${s.notes}` : 'AI Draft',
     photo: nearestPhoto((s.startSec + s.endSec) / 2),
-    videoMarks: [{ startSec: s.startSec, endSec: s.endSec, cycleIndex: 0 }],
+    videoMarks: [{ startSec: round2(s.startSec), endSec: round2(s.endSec), cycleIndex: 0 }],
     taskId: null,
   }));
 }
