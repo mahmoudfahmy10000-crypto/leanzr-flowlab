@@ -212,7 +212,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                   className="w-full text-left p-2 rounded-lg hover:bg-slate-800 text-slate-200 transition-colors flex items-center gap-2"
                 >
                   <Download className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Backup Project (.json)</span>
+                  <span>{t('Backup Project (.json)')}</span>
                 </button>
               </div>
             </div>

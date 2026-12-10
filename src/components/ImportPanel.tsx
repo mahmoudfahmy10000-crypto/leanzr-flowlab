@@ -201,7 +201,7 @@ export function ImportPanel({ project, readOnly, onApply }: {
         </p>
         <ul className="mt-2 space-y-1 text-xs text-slate-400">
           {COUNTER_ROUTES.map((route) => (
-            <li key={route.id}>· <span className="text-slate-300">{route.name}</span> — {route.needs}</li>
+            <li key={route.id}>· <span className="text-slate-300">{t(route.name)}</span> — {t(route.needs)}</li>
           ))}
         </ul>
       </section>
