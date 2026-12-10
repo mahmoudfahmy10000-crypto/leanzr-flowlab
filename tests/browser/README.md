@@ -3,15 +3,22 @@ loopback port, use a fresh browser context, and close only what they started. Th
 nothing and change no npm dependencies.
 
 ```bash
-npm run test:browser   # phase 1 regressions: the studio, the report, storage recovery
+npm run test:browser   # phase 1 regressions: the studio, the report, storage recovery (not in the CI gate)
 npm run smoke:ui       # the SaaS path: sign up, open a line, save, reload, read the value back
 npm run test:offline   # the offline promises: refused saves, absence not faked, studies queued and pushed
 ```
 
+`smoke:ui` and `test:offline` are what CI gates on. They match the app as it is now.
+
 `test:browser` runs the app in demo mode (`VITE_DEMO=1`), so the studio opens without a
-sign-in and every request is answered by the in-browser mock. That is what keeps it a test of
-the engineering screens with no database in CI. Signing in for real is not covered by any
-browser suite today: that would need a seeded account and a running API.
+sign-in and every request is answered by the in-browser mock, and it seeds its fixture project
+into that mock's store. It still drives the screens from before the SaaS rewrite (`Edit Params`,
+`Precedence Network`, `Export / Reports`, the old local-storage recovery keys), so it is being
+rewritten for the current studio and is not a gate until that lands. Run it by hand to see how
+far it gets.
+
+Signing in for real is not covered by any browser suite today: that would need a seeded account
+and a running API.
 
 The environment must provide Python's `playwright` package and a Chromium. Either let Playwright
 provision its own (`python -m playwright install chromium`, which is what CI does), or point
