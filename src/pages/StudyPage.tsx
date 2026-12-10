@@ -397,24 +397,23 @@ function StudyCapture({ projectId, studyId, onBack }: { projectId: string; study
               });
             }}
             studyElements={elements}
-            onAddElement={(item) => {
-              const createdId = uid();
-              update([
-                ...elements,
-                {
-                  id: createdId,
-                  name: item.name,
-                  rating: 100,
-                  allowance: item.allowance,
-                  frequency: 1,
-                  cycles: [item.standardSeconds],
-                  classification: item.classification,
-                  notes: item.notes,
-                  taskId: null,
-                  motions: item.motions,
-                },
-              ]);
-              setActiveId(createdId);
+            onAddElements={(items) => {
+              // One update for the whole batch: two updates built from the same array would drop all
+              // but the last element when the motions are added one by one.
+              const created = items.map((item) => ({
+                id: uid(),
+                name: item.name,
+                rating: 100,
+                allowance: item.allowance,
+                frequency: 1,
+                cycles: [item.standardSeconds],
+                classification: item.classification,
+                notes: item.notes,
+                taskId: null,
+                motions: item.motions,
+              }));
+              update([...elements, ...created]);
+              if (created.length) setActiveId(created[created.length - 1].id);
             }}
           />
         ) : mode === 'quote' ? (

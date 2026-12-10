@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   MAX_FACTOR, MIN_FACTOR, SEEDED_MOTIONS, calibrateElement, composeOperation, median,
-  motionSeconds, resolveLibrary, calibrateComposition,
+  motionSeconds, resolveLibrary, calibrateComposition, calibrateSteps, calibrationModeOf,
 } from './motion-library.ts';
 import { TMU_TO_SECONDS, applyAllowance, round2 } from './most-calculator.ts';
 
@@ -170,4 +170,68 @@ test('a composition with nothing measurable produces no calibration at all', () 
   assert.equal(calibrateComposition({ steps: [], library, measuredCycles: [1], rating: 100 }), null);
   assert.equal(calibrateComposition({ steps: [{ elementId: 'grasp', count: 1 }], library, measuredCycles: [], rating: 100 }), null);
   assert.equal(calibrateComposition({ steps: [{ elementId: 'teleport', count: 1 }], library, measuredCycles: [1], rating: 100 }), null);
+});
+
+test('a study that timed each motion separately calibrates each one on its own', () => {
+  const library = resolveLibrary();
+  // The reach took 0.60 s against a reference of 0.42; the grasp stayed at its reference of 0.20.
+  const steps = [
+    { elementId: 'reach', count: 1, distanceCm: 30, cycles: [0.6, 0.61, 0.59] },
+    { elementId: 'grasp', count: 1, cycles: [0.2, 0.2, 0.21] },
+  ];
+  assert.equal(calibrationModeOf(steps), 'per-motion');
+  const result = calibrateSteps({ steps, library, rating: 100, now: new Date('2026-12-10T08:00:00.000Z') });
+  assert.deepEqual(result.overrides.map((entry) => entry.elementId), ['reach', 'grasp']);
+  assert.equal(result.overrides[0].factor, 1.43, '0.60 measured against 0.42');
+  assert.equal(result.overrides[1].factor, 1, 'the grasp is already right and says so');
+  assert.deepEqual(result.skipped, []);
+});
+
+test('one slow motion does not drag the others, which is the whole point of calibrating per motion', () => {
+  const library = resolveLibrary();
+  const steps = [
+    { elementId: 'reach', count: 1, distanceCm: 30, cycles: [0.6, 0.6] },
+    { elementId: 'grasp', count: 1, cycles: [0.2, 0.2] },
+  ];
+  const perMotion = resolveLibrary(calibrateSteps({ steps, library, rating: 100 }).overrides);
+  assert.equal(perMotion.find((element) => element.id === 'reach')!.factor, 1.43);
+  assert.equal(perMotion.find((element) => element.id === 'grasp')!.factor, 1);
+  // Shared across the whole operation, the same measurements would have moved both motions.
+  const shared = calibrateComposition({ steps, library, measuredCycles: [0.8, 0.8], rating: 100 })!;
+  assert.ok(shared.overrides.every((entry) => entry.factor > 1), 'the shared ratio moves every motion in the element');
+});
+
+test('an element with several motions and no per-motion times falls back to the whole-operation ratio', () => {
+  const library = resolveLibrary();
+  const steps = [
+    { elementId: 'reach', count: 1, distanceCm: 30 },
+    { elementId: 'grasp', count: 1 },
+  ];
+  assert.equal(calibrationModeOf(steps), 'whole-operation');
+  // One motion measured and one not is not enough to calibrate motion by motion.
+  const partial = [{ ...steps[0], cycles: [0.5] }, steps[1]];
+  assert.equal(calibrationModeOf(partial), 'whole-operation');
+});
+
+test('a single-motion element uses its own cycles as that motion time', () => {
+  const library = resolveLibrary();
+  const result = calibrateSteps({
+    steps: [{ elementId: 'grasp', count: 1 }], library, elementCycles: [0.3, 0.31], rating: 100,
+  });
+  assert.equal(result.overrides.length, 1);
+  assert.equal(result.overrides[0].factor, 1.55);
+  assert.equal(result.overrides[0].samples, 2);
+});
+
+test('a motion with no measured cycles is named as skipped instead of being given a factor', () => {
+  const library = resolveLibrary();
+  const result = calibrateSteps({
+    steps: [
+      { elementId: 'reach', count: 1, distanceCm: 30, cycles: [0.5] },
+      { elementId: 'grasp', count: 1, cycles: [] },
+    ],
+    library, rating: 100,
+  });
+  assert.deepEqual(result.overrides.map((entry) => entry.elementId), ['reach']);
+  assert.deepEqual(result.skipped, ['تقبض على القطعة']);
 });

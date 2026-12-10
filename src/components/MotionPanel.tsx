@@ -10,9 +10,20 @@ import { buttonClass, ghostButtonClass, inputClass } from './Shell.tsx';
 import { useI18n } from '../i18n/index.tsx';
 import type { StudyElementPayload } from '../api.ts';
 import {
-  PRECISION_SECONDS, SEEDED_MOTIONS, calibrateComposition, composeOperation, median, resolveLibrary,
+  PRECISION_SECONDS, SEEDED_MOTIONS, calibrateComposition, calibrateSteps, calibrationModeOf, composeOperation,
+  median, motionSeconds, resolveLibrary,
   type MotionOverride, type MotionStep, type Precision, type Control,
 } from '../utils/motion-library.ts';
+
+/** One element the study will carry, whether it is a whole operation or a single motion. */
+export interface StudyItem {
+  name: string;
+  standardSeconds: number;
+  allowance: number;
+  classification: 'VA' | 'NVAR' | 'NVA' | 'walk';
+  notes: string;
+  motions: MotionStep[];
+}
 
 const START: MotionStep[] = [
   { elementId: 'reach', count: 1, distanceCm: 30 },
@@ -24,19 +35,12 @@ const START: MotionStep[] = [
 export function MotionPanel({
   overrides,
   onOverrides,
-  onAddElement,
+  onAddElements,
   studyElements,
 }: {
   overrides: MotionOverride[];
   onOverrides: (next: MotionOverride[]) => void;
-  onAddElement: (payload: {
-    name: string;
-    standardSeconds: number;
-    allowance: number;
-    classification: 'VA' | 'NVAR' | 'NVA' | 'walk';
-    notes: string;
-    motions: MotionStep[];
-  }) => void;
+  onAddElements: (items: StudyItem[]) => void;
   studyElements: StudyElementPayload[];
 }) {
   const { t, formatNumber } = useI18n();
@@ -60,17 +64,26 @@ export function MotionPanel({
   const measuredRows = studyElements
     .filter((element) => (element.motions?.length ?? 0) > 0)
     .map((element) => {
-      const predicted = composeOperation({ steps: element.motions ?? [], library }).normalSeconds;
+      const motions = element.motions ?? [];
+      const predicted = composeOperation({ steps: motions, library }).normalSeconds;
       const measured = measuredOf(element);
-      return { element, predicted, measured };
+      return { element, motions, predicted, measured, mode: calibrationModeOf(motions) };
     });
 
   const applyMeasurement = (element: StudyElementPayload) => {
-    const result = calibrateComposition({
-      steps: element.motions ?? [], library, measuredCycles: element.cycles, rating: element.rating,
-    });
-    if (!result) return;
+    const motions = element.motions ?? [];
     const byId = new Map(overrides.map((entry) => [entry.elementId, entry]));
+    if (calibrationModeOf(motions) === 'per-motion') {
+      // Each motion carries its own measured time, so each one is corrected on its own.
+      const result = calibrateSteps({
+        steps: motions, library, elementCycles: element.cycles, rating: element.rating,
+      });
+      for (const entry of result.overrides) byId.set(entry.elementId, entry);
+      onOverrides([...byId.values()]);
+      return;
+    }
+    const result = calibrateComposition({ steps: motions, library, measuredCycles: element.cycles, rating: element.rating });
+    if (!result) return;
     for (const entry of result.overrides) byId.set(entry.elementId, entry);
     onOverrides([...byId.values()]);
   };
@@ -209,17 +222,32 @@ export function MotionPanel({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button" className={buttonClass}
-          onClick={() => onAddElement({
+          onClick={() => onAddElements([{
             name: name.trim() || t('Operation from motions'),
             standardSeconds: composition.standardSeconds,
             allowance,
             classification: 'VA',
             notes: composition.steps.map((step) => `${step.labelAr} ×${step.count}`).join(' ← '),
             motions: steps,
-          })}
+          }])}
         >{t('Add the operation to the study')}</button>
+        <button
+          type="button" className={ghostButtonClass}
+          onClick={() => onAddElements(steps.map((step) => {
+            const element = library.find((entry) => entry.id === step.elementId);
+            const one = composeOperation({ steps: [step], library, allowancePercent: allowance });
+            return {
+              name: `${element?.labelAr ?? step.elementId}${step.count > 1 ? ` ×${step.count}` : ''}`,
+              standardSeconds: one.standardSeconds,
+              allowance,
+              classification: 'VA' as const,
+              notes: t('One motion, timed on its own'),
+              motions: [step],
+            };
+          }))}
+        >{t('Add each motion on its own')}</button>
         <span className="text-slate-400">
-          {t('The composed time goes into the study as an element, so the same motions can be compared with what you measure.')}
+          {t('One element per motion lets the study time each motion separately, and each motion is then corrected on its own.')}
         </span>
       </div>
 
@@ -227,19 +255,40 @@ export function MotionPanel({
         <div className="font-semibold text-slate-300">{t('Measured against the reference')}</div>
         {measuredRows.length === 0 ? (
           <p className="text-slate-400">{t('No element in this study was built from motions yet. Add one above and time it, and it will show here.')}</p>
-        ) : measuredRows.map(({ element, predicted, measured }) => (
-          <div key={element.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 p-2">
-            <div>
-              <div className="font-semibold text-slate-200">{element.name}</div>
-              <div className="text-[11px] text-slate-400">
-                {t('Reference')} {formatNumber(predicted, 2)} {t('s')} · {t('Measured')}{' '}
-                {measured === null ? '—' : `${formatNumber(measured, 2)} ${t('s')}`} · {t('Cycles')} {formatNumber(element.cycles.length, 0)}
+        ) : measuredRows.map(({ element, motions, predicted, measured, mode }) => (
+          <div key={element.id} className="space-y-1 rounded-lg border border-slate-800 bg-slate-950/60 p-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-slate-200">{element.name}</div>
+                <div className="text-[11px] text-slate-400">
+                  {t('Reference')} {formatNumber(predicted, 2)} {t('s')} · {t('Measured')}{' '}
+                  {measured === null ? '—' : `${formatNumber(measured, 2)} ${t('s')}`} · {t('Cycles')} {formatNumber(element.cycles.length, 0)}
+                </div>
               </div>
+              <button
+                type="button" className={ghostButtonClass} disabled={measured === null}
+                onClick={() => applyMeasurement(element)}
+              >{t('Use this measurement')}</button>
             </div>
-            <button
-              type="button" className={ghostButtonClass} disabled={measured === null}
-              onClick={() => applyMeasurement(element)}
-            >{t('Use this measurement')}</button>
+            <div className={mode === 'per-motion' ? 'text-[11px] text-emerald-400' : 'text-[11px] text-amber-400'}>
+              {mode === 'per-motion'
+                ? t('Calibrating each motion on its own, from its own measured time')
+                : t('Calibrating the whole operation by one ratio, because the motions were not timed separately')}
+            </div>
+            {mode === 'per-motion' && motions.length > 1 && (
+              <div className="text-[10px] text-slate-400">
+                {motions.map((step, index) => {
+                  const motion = library.find((entry) => entry.id === step.elementId);
+                  const own = median(step.cycles ?? []);
+                  return (
+                    <div key={`${step.elementId}-${index}`}>
+                      {motion?.labelAr ?? step.elementId}: {t('Reference')} {formatNumber(motion ? motionSeconds(motion, step).seconds : 0, 2)} {t('s')}
+                      {' · '}{t('Measured')} {own === null ? '—' : `${formatNumber(own, 2)} ${t('s')}`}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ))}
         <p className="text-[10px] text-slate-500">

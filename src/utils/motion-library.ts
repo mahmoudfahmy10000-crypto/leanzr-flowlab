@@ -118,6 +118,8 @@ export interface MotionStep {
   weightKg?: number;
   precision?: Precision;
   control?: Control;
+  /** Times measured for this motion alone, when the study timed the motions separately. */
+  cycles?: number[];
 }
 
 export interface MotionStepResult {
@@ -274,4 +276,54 @@ export function calibrateComposition(input: {
     });
   }
   return { overrides, factor, measuredSeconds: round2(normal), referenceSeconds: composition.normalSeconds };
+}
+
+/**
+ * Which calibration a study element can support.
+ *
+ * If the element is one motion, its cycles are that motion's time. If the study timed every motion in
+ * the element separately, each motion carries its own cycles. Either way the element is calibrated
+ * motion by motion. Anything else measured the whole operation at once, and the only honest thing it
+ * can say is one ratio shared across the motions.
+ */
+export type CalibrationMode = 'per-motion' | 'whole-operation';
+
+export function calibrationModeOf(steps: MotionStep[]): CalibrationMode {
+  if (steps.length === 0) return 'whole-operation';
+  if (steps.length === 1) return 'per-motion';
+  return steps.every((step) => (step.cycles?.length ?? 0) > 0) ? 'per-motion' : 'whole-operation';
+}
+
+/**
+ * Calibrate each motion from its own measured cycles. The reference for a motion is its own time in
+ * this composition, so a slow reach does not drag the grasp with it.
+ */
+export function calibrateSteps(input: {
+  steps: MotionStep[];
+  library: ResolvedMotion[];
+  /** Used for a single-motion element, whose own cycles are that motion's time. */
+  elementCycles?: number[];
+  rating: number;
+  now?: Date;
+}): { overrides: MotionOverride[]; skipped: string[] } {
+  const byId = new Map(input.library.map((element) => [element.id, element]));
+  const overrides: MotionOverride[] = [];
+  const skipped: string[] = [];
+  const seen = new Set<string>();
+  for (const step of input.steps) {
+    const element = byId.get(step.elementId);
+    if (!element || seen.has(element.id)) continue;
+    const cycles = step.cycles?.length ? step.cycles : (input.steps.length === 1 ? input.elementCycles ?? [] : []);
+    const reference = motionSeconds(element, step).seconds;
+    const override = calibrateElement({
+      elementId: element.id, referenceSeconds: reference, measuredCycles: cycles, rating: input.rating, now: input.now,
+    });
+    if (override) {
+      overrides.push(override);
+      seen.add(element.id);
+    } else {
+      skipped.push(element.labelAr);
+    }
+  }
+  return { overrides, skipped };
 }

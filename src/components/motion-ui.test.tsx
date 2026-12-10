@@ -14,7 +14,7 @@ const render = (props: Record<string, unknown> = {}) => renderToStaticMarkup(
   React.createElement(I18nProvider, {
     initialLocale: 'ar',
     children: React.createElement(MotionPanel, {
-      overrides: [], onOverrides: () => {}, onAddElement: () => {}, studyElements: [], ...props,
+      overrides: [], onOverrides: () => {}, onAddElements: () => {}, studyElements: [], ...props,
     } as never),
   }),
 );
@@ -62,6 +62,29 @@ test('a measured element is shown next to the reference, and can be adopted', ()
   assert.match(html, /المقاس مقابل المرجع/);
   assert.match(html, /تجميع الغطا/);
   assert.match(html, /اعتمد القياس ده/);
+});
+
+test('the screen says which of the two calibrations it is doing', () => {
+  const whole = render({
+    studyElements: [{
+      id: 'e1', name: 'تجميع الغطا', rating: 100, allowance: 12, frequency: 1,
+      cycles: [1.65, 1.7], motions: [{ elementId: 'reach', count: 1, distanceCm: 30 }, { elementId: 'grasp', count: 1 }],
+    }],
+  });
+  assert.match(whole, /بيتصحح العملية كلها بنسبة واحدة/);
+
+  const perMotion = render({
+    studyElements: [{
+      id: 'e2', name: 'تمد وتقبض', rating: 100, allowance: 12, frequency: 1,
+      cycles: [0.6, 0.62],
+      motions: [
+        { elementId: 'reach', count: 1, distanceCm: 30, cycles: [0.6, 0.61] },
+        { elementId: 'grasp', count: 1, cycles: [0.2, 0.21] },
+      ],
+    }],
+  });
+  assert.match(perMotion, /بيتصحح كل حركة لوحدها من قياسها هي/);
+  assert.match(perMotion, /تمد إيدك للقطعة: المرجع/, 'each motion shows its own reference and measured time');
 });
 
 test('a calibrated element says it came from his own study', () => {
