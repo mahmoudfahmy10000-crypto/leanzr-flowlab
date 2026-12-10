@@ -24,7 +24,8 @@ test('the screen says the reference is a starting point and not a licensed table
   assert.match(html, /مكتبة الحركات الأساسية/);
   assert.match(html, /مش جداول MTM أو MOST المرخّصة/);
   assert.match(html, /مصدر الرقم/);
-  assert.match(html, /سرعة مشي/, 'the walking element names its source');
+  assert.match(html, /DoD 5010\.15\.1-M/, 'the walk element names the manual its number comes from');
+  assert.match(html, /UBBMW001/, 'and the element code, so the number can be checked in the manual');
   assert.match(html, /افتراض بداية/);
 });
 

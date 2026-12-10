@@ -12,9 +12,17 @@
  * Load adds a cost per kilogram on the motions that carry something. Precision and control are added
  * on top, because positioning and guiding are separate effort from moving.
  *
- * The seeded numbers come from three stated sources, and the screen names them:
- *  - walking-speed: an adult walking pace of about 1.4 m/s, which is 0.007 s per centimetre;
- *  - hand-speed: an unloaded hand moving at about 1 m/s, 0.012 s per centimetre, slower under load;
+ * Where a free, lawfully usable published element time covers a motion, that is the number here and
+ * the screen names the element code so anyone can check it in the source. Where nothing free covers
+ * the motion, the number is a physical-relationship assumption and says so. The screen never shows a
+ * seeded number without its source.
+ *
+ * The four sources a seeded number can carry:
+ *  - dod-5010: an element time from DoD 5010.15.1-M, Standardization of Work Measurement, in TMU
+ *    (1 TMU = 0.036 s). A US Government work in the public domain (17 USC 105), so it can be quoted
+ *    and used without a licence. The element code and its TMU value travel with the number;
+ *  - walking-speed: a physical assumption, an adult walking at about 1.4 m/s;
+ *  - hand-speed: a physical assumption, an unloaded hand at about 1 m/s, slower under load;
  *  - assumption: a starting value for a fixed event, to be replaced by the plant's own studies.
  */
 import { TMU_TO_SECONDS, applyAllowance, round2 } from './most-calculator.ts';
@@ -26,7 +34,30 @@ export type Precision = 'loose' | 'tight' | 'exact';
 export type Control = 'free' | 'guided';
 
 /** Where a seeded number comes from. Shown on screen so nobody reads it as a licensed table. */
-export type MotionSource = 'walking-speed' | 'hand-speed' | 'assumption';
+export type MotionSource = 'dod-5010' | 'walking-speed' | 'hand-speed' | 'assumption';
+
+/**
+ * The published element a DoD-sourced number was taken from.
+ *
+ * DoD 5010.15.1-M publishes element times in TMU with a quality grade. Keeping the code, the TMU
+ * value and what that value covers with the number means the value can be checked against the
+ * manual instead of being taken on trust.
+ */
+export interface DodElement {
+  /** The DWMSTDP element code, as printed in the manual. */
+  code: string;
+  descriptionEn: string;
+  descriptionAr: string;
+  /** The published element time, in time measurement units (1 TMU = 0.036 s). */
+  tmu: number;
+  /** What that one value covers, so the conversion to seconds per centimetre is visible. */
+  unitEn: string;
+  unitAr: string;
+}
+
+/** The manual every DoD-sourced number comes from, and why it can be used. */
+export const DOD_CITATION =
+  'DoD 5010.15.1-M Standardization of Work Measurement, Basic Volume (1977), public domain in the US (17 USC 105)';
 
 export interface MotionElement {
   id: string;
@@ -42,6 +73,8 @@ export interface MotionElement {
   /** Whether precision and control add to this motion at all. */
   modifiers: { precision: boolean; control: boolean };
   source: MotionSource;
+  /** Present only on a dod-5010 element: the published element behind the number. */
+  dod?: DodElement;
   noteAr: string;
   noteEn: string;
 }
@@ -57,8 +90,8 @@ export const SEEDED_MOTIONS: MotionElement[] = [
   { id: 'move', kind: 'move', labelAr: 'تحرك القطعة', labelEn: 'Move the part', baseSeconds: 0.06, secondsPerCm: 0.012, secondsPerKg: 0.03, modifiers: { precision: true, control: true }, source: 'hand-speed', noteAr: 'نفس سرعة الإيد، و٣٠ مللي ثانية لكل كيلو محمول', noteEn: 'The same hand speed, plus 30 ms per kilogram carried' },
   { id: 'release', kind: 'release', labelAr: 'تسيب القطعة', labelEn: 'Release the part', baseSeconds: 0.1, secondsPerCm: 0, secondsPerKg: 0, modifiers: { precision: false, control: false }, source: 'assumption', noteAr: 'فتح الإيد وسيب القطعة', noteEn: 'Open the hand and let go' },
   { id: 'turn', kind: 'turn', labelAr: 'تلف القطعة/الرسغ', labelEn: 'Turn the part or the wrist', baseSeconds: 0.25, secondsPerCm: 0, secondsPerKg: 0, modifiers: { precision: false, control: true }, source: 'assumption', noteAr: 'لفة واحدة لحد ٩٠ درجة', noteEn: 'One turn up to 90 degrees' },
-  { id: 'walk', kind: 'walk', labelAr: 'تمشي', labelEn: 'Walk', baseSeconds: 0, secondsPerCm: 0.007, secondsPerKg: 0.02, modifiers: { precision: false, control: false }, source: 'walking-speed', noteAr: 'مشي حوالي ١٫٤ م/ث، و٢٠ مللي ثانية لكل كيلو محمول', noteEn: 'Walking at about 1.4 m/s, plus 20 ms per kilogram carried' },
-  { id: 'inspect', kind: 'inspect', labelAr: 'تفحص بصرياً', labelEn: 'Inspect by eye', baseSeconds: 0.5, secondsPerCm: 0, secondsPerKg: 0, modifiers: { precision: false, control: false }, source: 'assumption', noteAr: 'فحص سريع لعيب ظاهر', noteEn: 'A quick check for a visible defect' },
+  { id: 'walk', kind: 'walk', labelAr: 'تمشي', labelEn: 'Walk', baseSeconds: 0, secondsPerCm: 0.0071, secondsPerKg: 0.02, modifiers: { precision: false, control: false }, source: 'dod-5010', dod: { code: 'UBBMW001', descriptionEn: 'Walk, level ground', descriptionAr: 'مشي على أرض مستوية', tmu: 15, unitEn: 'one pace of 2.5 ft (76.2 cm): 40 paces = 100 ft = 600 TMU, so 0.54 s per pace', unitAr: 'خطوة واحدة ٢٫٥ قدم (٧٦٫٢ سم): ٤٠ خطوة = ١٠٠ قدم = ٦٠٠ TMU، يعني ٠٫٥٤ ثانية للخطوة' }, noteAr: 'من عنصر DoD 5010.15.1-M: ١٥ TMU للخطوة = ٠٫٧١ ثانية للمتر، و٢٠ مللي ثانية لكل كيلو محمول (افتراض)', noteEn: 'DoD 5010.15.1-M element: 15 TMU a pace, 0.71 s a metre, plus 20 ms per kilogram carried (assumption)' },
+  { id: 'inspect', kind: 'inspect', labelAr: 'تفحص بصرياً', labelEn: 'Inspect by eye', baseSeconds: 4.21, secondsPerCm: 0, secondsPerKg: 0, modifiers: { precision: false, control: false }, source: 'dod-5010', dod: { code: 'UTIT0ECB', descriptionEn: 'Visually inspect part', descriptionAr: 'فحص بصري للقطعة', tmu: 117, unitEn: 'one visual inspection of a part, 117 TMU = 4.21 s', unitAr: 'فحصة بصرية واحدة للقطعة، ١١٧ TMU = ٤٫٢١ ثانية' }, noteAr: 'فحص بصري كامل للقطعة زي ما الدليل بيقيسه، مش نظرة سريعة', noteEn: 'A full visual check of the part as the manual times it, not a glance' },
   { id: 'position', kind: 'position', labelAr: 'تظبط القطعة في مكانها', labelEn: 'Position the part', baseSeconds: 0.15, secondsPerCm: 0, secondsPerKg: 0, modifiers: { precision: true, control: true }, source: 'assumption', noteAr: 'محاذاة بسيطة قبل التثبيت', noteEn: 'A simple alignment before fixing' },
   { id: 'press', kind: 'press', labelAr: 'تدوس زر أو ذراع', labelEn: 'Press a button or lever', baseSeconds: 0.2, secondsPerCm: 0, secondsPerKg: 0, modifiers: { precision: false, control: false }, source: 'assumption', noteAr: 'ضغطة واحدة على زر أو ذراع ماكينة', noteEn: 'One press on a button or a machine lever' },
 ];

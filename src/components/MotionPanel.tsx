@@ -14,6 +14,7 @@ import {
   median, motionSeconds, resolveLibrary,
   type MotionOverride, type MotionStep, type Precision, type Control,
 } from '../utils/motion-library.ts';
+import { TMU_TO_SECONDS } from '../utils/most-calculator.ts';
 
 /** One element the study will carry, whether it is a whole operation or a single motion. */
 export interface StudyItem {
@@ -318,8 +319,11 @@ export function MotionPanel({
                   <td>{motion.secondsPerCm > 0 ? formatNumber(motion.secondsPerCm, 3) : '—'}</td>
                   <td>{motion.secondsPerKg > 0 ? formatNumber(motion.secondsPerKg, 3) : '—'}</td>
                   <td className="text-slate-400">
-                    {motion.source === 'walking-speed' ? t('walking speed')
-                      : motion.source === 'hand-speed' ? t('hand speed') : t('starting assumption')}
+                    {motion.dod ? (
+                      <span title={`${motion.dod.descriptionAr} · ${motion.dod.unitAr}`}>
+                        {t('DoD 5010.15.1-M element')}: {motion.dod.code} · {formatNumber(motion.dod.tmu, 0)} TMU = {formatNumber(motion.dod.tmu * TMU_TO_SECONDS, 2)} {t('s')}
+                      </span>
+                    ) : motion.source === 'assumption' ? t('starting assumption') : t('assumption from a physical relationship')}
                   </td>
                   <td className={motion.calibrated ? 'text-emerald-400' : 'text-slate-500'}>
                     {motion.calibrated
@@ -336,6 +340,9 @@ export function MotionPanel({
         </div>
         <p className="text-[10px] text-slate-500">
           {t('Precision adds')} {formatNumber(PRECISION_SECONDS.tight, 2)} / {formatNumber(PRECISION_SECONDS.exact, 2)} {t('s, and guiding adds')} 0.15 {t('s')}.
+        </p>
+        <p className="text-[10px] text-slate-500">
+          {t('DoD 5010.15.1-M, Standardization of Work Measurement, Basic Volume (1977), is a US Government work in the public domain, so its element times are quoted here as published. Where no free published element covers a motion, the number is a physical-relationship assumption and says so.')}
         </p>
       </div>
     </section>

@@ -9,7 +9,7 @@ import { TMU_TO_SECONDS, applyAllowance, round2 } from './most-calculator.ts';
 test('every seeded motion carries a stated source, so none of it reads as a licensed table', () => {
   assert.ok(SEEDED_MOTIONS.length >= 9);
   for (const element of SEEDED_MOTIONS) {
-    assert.ok(['walking-speed', 'hand-speed', 'assumption'].includes(element.source), element.id);
+    assert.ok(['dod-5010', 'walking-speed', 'hand-speed', 'assumption'].includes(element.source), element.id);
     assert.ok(element.labelAr.length > 0 && element.labelEn.length > 0, element.id);
     assert.ok(element.baseSeconds >= 0 && element.secondsPerCm >= 0 && element.secondsPerKg >= 0, element.id);
     // A transport motion scales with distance; an event does not. One of the two has to be true.
@@ -50,7 +50,7 @@ test('precision and control add time, and only to the motions that take them', (
   assert.equal(motionSeconds(position, { precision: 'exact', control: 'guided' }).seconds, 0.6);
 
   const walk = library.find((element) => element.id === 'walk')!;
-  assert.equal(motionSeconds(walk, { distanceCm: 100, precision: 'exact', control: 'guided' }).seconds, 0.7,
+  assert.equal(motionSeconds(walk, { distanceCm: 100, precision: 'exact', control: 'guided' }).seconds, 0.71,
     'walking takes neither: the operator is not positioning anything by hand');
   const release = library.find((element) => element.id === 'release')!;
   assert.equal(motionSeconds(release, { precision: 'exact' }).seconds, 0.1);
@@ -234,4 +234,43 @@ test('a motion with no measured cycles is named as skipped instead of being give
   });
   assert.deepEqual(result.overrides.map((entry) => entry.elementId), ['reach']);
   assert.deepEqual(result.skipped, ['تقبض على القطعة']);
+});
+
+test('a DoD-sourced element carries its element code and its published TMU value', () => {
+  const sourced = SEEDED_MOTIONS.filter((element) => element.source === 'dod-5010');
+  assert.ok(sourced.length >= 2, 'walk and inspect are sourced from DoD 5010.15.1-M');
+  for (const element of sourced) {
+    assert.ok(element.dod, `${element.id} carries the element it came from`);
+    assert.match(element.dod!.code, /^U[A-Z0-9]{7}$/, `${element.id} carries a DWMSTDP element code`);
+    assert.ok(element.dod!.tmu > 0, element.id);
+    assert.ok(element.dod!.unitAr.length > 0 && element.dod!.unitEn.length > 0, element.id);
+    // The published value and the seconds in the table have to be the same number, or the table is
+    // quoting a source it does not follow.
+    const fromTmu = round2(element.dod!.tmu * TMU_TO_SECONDS);
+    if (element.secondsPerCm === 0) {
+      assert.equal(round2(element.baseSeconds), fromTmu, `${element.id}: base seconds are the published TMU`);
+    }
+  }
+  // Every other element says it is an assumption rather than borrowing a source it does not have.
+  for (const element of SEEDED_MOTIONS.filter((entry) => entry.source !== 'dod-5010')) {
+    assert.equal(element.dod, undefined, `${element.id} must not carry a DoD element it does not map to`);
+  }
+});
+
+test('the walk element follows the published pace: 15 TMU for 2.5 ft, 600 TMU for 100 ft', () => {
+  const walk = resolveLibrary().find((element) => element.id === 'walk')!;
+  assert.equal(walk.dod?.code, 'UBBMW001');
+  // 15 TMU a pace is 0.54 s a pace, and the manual's 40 paces to 100 ft gives 0.71 s a metre.
+  assert.equal(motionSeconds(walk, { distanceCm: 76.2 }).seconds, 0.54, 'one pace of 2.5 ft');
+  // 100 ft is the manual's own worked value, 600 TMU. The per-centimetre figure is rounded, so the
+  // two agree to within a tenth of a second rather than exactly.
+  const hundredFeet = motionSeconds(walk, { distanceCm: 3048 }).seconds;
+  assert.ok(Math.abs(hundredFeet - 21.6) < 0.1, `100 ft is 600 TMU = 21.6 s, got ${hundredFeet}`);
+});
+
+test('the visual inspection follows the published element instead of the old half-second guess', () => {
+  const inspect = resolveLibrary().find((element) => element.id === 'inspect')!;
+  assert.equal(inspect.dod?.code, 'UTIT0ECB');
+  assert.equal(inspect.baseSeconds, 4.21);
+  assert.equal(round2(117 * TMU_TO_SECONDS), 4.21, '117 TMU is the published inspection time');
 });
