@@ -8,6 +8,11 @@ npm run smoke:ui       # the SaaS path: sign up, open a line, save, reload, read
 npm run test:offline   # the offline promises: refused saves, absence not faked, studies queued and pushed
 ```
 
+`test:browser` runs the app in demo mode (`VITE_DEMO=1`), so the studio opens without a
+sign-in and every request is answered by the in-browser mock. That is what keeps it a test of
+the engineering screens with no database in CI. Signing in for real is not covered by any
+browser suite today: that would need a seeded account and a running API.
+
 The environment must provide Python's `playwright` package and a Chromium. Either let Playwright
 provision its own (`python -m playwright install chromium`, which is what CI does), or point
 `CHROMIUM_EXECUTABLE` at an installed browser for the phase 1 suite. The two newer suites try
