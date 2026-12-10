@@ -22,7 +22,7 @@ import { useI18n } from '../i18n/index.tsx';
 import { api, ApiRequestError } from '../api.ts';
 import {
   buildElementsFromAiDraft,
-  sampleVideoKeyframes,
+  sampleFramesOnePerSecond,
   type AiDraftElement,
   type SampledFrame,
 } from '../utils/ai-video-draft.ts';
@@ -63,7 +63,14 @@ export function VideoStudyPanel({
   const [autoSnapshot, setAutoSnapshot] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
-  const [aiDraft, setAiDraft] = useState<{ elements: AiDraftElement[]; frames: SampledFrame[] } | null>(null);
+  const [aiDraft, setAiDraft] = useState<{
+    elements: AiDraftElement[];
+    frames: SampledFrame[];
+    operationName: string;
+    summary: string;
+    frameCount: number;
+    requestKb: number;
+  } | null>(null);
   const [cycleSignal, setCycleSignal] = useState<MotionSignal | null>(null);
   const [cycleSource, setCycleSource] = useState<'pose' | 'frames' | null>(null);
   const [poseTrack, setPoseTrack] = useState<PoseTrack | null>(null);
@@ -330,8 +337,11 @@ export function VideoStudyPanel({
     if (!video) return;
     setAiLoading(true);
     setNotice('جاري استخراج الإطارات وتحليل خطوات العملية بالذكاء الاصطناعي...');
+    let sentCost = '';
     try {
-      const sampled = await sampleVideoKeyframes(video, 8);
+      const sampled = await sampleFramesOnePerSecond(video, 60);
+      const ar = (n: number) => n.toLocaleString('ar-EG');
+      sentCost = ` (${ar(sampled.frames.length)} إطار، ${ar(Math.round(sampled.requestBytes / 1024))} كيلوبايت جاهزة للإرسال)`;
       const result = await api.aiVideoDraft({
         durationSec: sampled.durationSec,
         language: 'ar',
@@ -341,13 +351,20 @@ export function VideoStudyPanel({
         setNotice('لم يتمكن النموذج من استخراج عناصر واضحة؛ جرّب فيديو أقصر أو أكثر وضوحاً.');
         setAiDraft(null);
       } else {
-        setAiDraft({ elements: result.elements, frames: sampled.frames });
+        setAiDraft({
+          elements: result.elements,
+          frames: sampled.frames,
+          operationName: result.operationName ?? '',
+          summary: result.summary ?? '',
+          frameCount: sampled.frames.length,
+          requestKb: Math.round(sampled.requestBytes / 1024),
+        });
         setNotice(`تم اقتراح ${result.elements.length} خطوات — راجعها واضغط اعتماد لإضافتها للدراسة.`);
       }
     } catch (problem) {
       const code = problem instanceof ApiRequestError ? problem.code : '';
       if (code === 'ai_not_configured') {
-        setNotice('التقطيع بالذكاء الاصطناعي محتاج مفتاح Gemini مضبوط على الخادم في المتغير GEMINI_API_KEY، وهو مش مضبوط دلوقتي.');
+        setNotice(`التقطيع بالذكاء الاصطناعي محتاج مفتاح Gemini مضبوط على الخادم في المتغير GEMINI_API_KEY، وهو مش مضبوط دلوقتي${sentCost}. استخدم تقطيع الفيديو بالحسابات (تتبع اليد أو فرق الإطارات) بدل منه.`);
       } else if (code === 'ai_key_rejected') {
         setNotice('الخادم بعت المفتاح لـ Gemini والخدمة رفضته؛ المفتاح المضبوط على الخادم غلط أو مش مفعّل.');
       } else if (code === 'ai_rate_limited') {
@@ -722,6 +739,13 @@ export function VideoStudyPanel({
         <div className="space-y-2 rounded-lg border border-cyan-500/40 bg-slate-950 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <strong className="text-cyan-300">مسودة التقطيع المقترحة بالذكاء الاصطناعي ({aiDraft.elements.length} خطوات)</strong>
+            <p className="w-full text-slate-100">
+              اسم العملية: {aiDraft.operationName || 'اسم العملية غير واضح'}
+            </p>
+            {aiDraft.summary && <p className="w-full text-slate-300">{aiDraft.summary}</p>}
+            <p className="w-full font-mono text-[10px] text-slate-400">
+              الإطارات المرسلة: {aiDraft.frameCount.toLocaleString('ar-EG')} · حجم الطلب: {aiDraft.requestKb.toLocaleString('ar-EG')} كيلوبايت
+            </p>
             <span className="w-full text-[10px] text-slate-400">
               المسودة بتقطّع دورة واحدة كاملة. لو الفيديو فيه أكتر من دورة، اعتمد المسودة وبعدها سجّل الدورات الزيادة بأداة القص اليدوي (تحديد البداية ثم قص وتسجيل).
             </span>

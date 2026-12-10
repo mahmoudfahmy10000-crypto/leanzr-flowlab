@@ -122,3 +122,72 @@ export function buildElementsFromAiDraft(
     taskId: null,
   }));
 }
+
+/**
+ * One frame per second, at most `maxFrames`, each downscaled to 640 px wide and JPEG 0.6 with its
+ * own timestamp drawn in the corner. A 12 s clip becomes 12 small images in a single request
+ * instead of a multi-megabyte video upload, and every image says which second it is so the model
+ * can attribute a time to what it sees.
+ */
+export function drawTimestampedFrame(video: HTMLVideoElement, timestampSec: number, width = 640, quality = 0.6): string | null {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const w = Math.min(width, vw);
+  const h = Math.round((vh / vw) * w);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(video, 0, 0, w, h);
+  const label = `t=${timestampSec.toFixed(1)}s`;
+  const fontSize = Math.max(14, Math.round(w * 0.035));
+  ctx.font = `bold ${fontSize}px sans-serif`;
+  const padding = Math.round(fontSize * 0.3);
+  const textWidth = ctx.measureText(label).width;
+  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  ctx.fillRect(0, h - fontSize - padding * 2, textWidth + padding * 2, fontSize + padding * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText(label, padding, h - padding);
+  try {
+    return canvas.toDataURL('image/jpeg', quality);
+  } catch {
+    return null;
+  }
+}
+
+export async function sampleFramesOnePerSecond(
+  video: HTMLVideoElement,
+  maxFrames = 60,
+): Promise<{ durationSec: number; frames: SampledFrame[]; requestBytes: number }> {
+  const durationSec = video.duration;
+  if (!Number.isFinite(durationSec) || durationSec <= 0) throw new Error('video_not_ready');
+
+  const prevTime = video.currentTime;
+  const wasPlaying = !video.paused;
+  if (wasPlaying) video.pause();
+
+  const count = Math.max(2, Math.min(Math.floor(maxFrames), Math.max(2, Math.floor(durationSec))));
+  const frames: SampledFrame[] = [];
+
+  try {
+    for (let i = 0; i < count; i++) {
+      const t = Math.min(i + 0.5, Math.max(0, durationSec - 0.05));
+      await seekVideo(video, t);
+      const dataUrl = drawTimestampedFrame(video, t);
+      if (dataUrl) frames.push({ timestampSec: Math.round(t * 100) / 100, dataUrl });
+    }
+  } finally {
+    try {
+      await seekVideo(video, prevTime);
+    } catch {
+      /* ignore restore seek error */
+    }
+  }
+
+  if (frames.length < 2) throw new Error('insufficient_frames');
+  const requestBytes = JSON.stringify({ durationSec, language: 'ar', frames }).length;
+  return { durationSec: Math.round(durationSec * 100) / 100, frames, requestBytes };
+}

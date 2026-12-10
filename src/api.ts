@@ -331,6 +331,9 @@ export const realApi = {
     frames: { timestampSec: number; dataUrl: string }[];
   }) =>
     request<{
+      operationName: string;
+      summary: string;
+      totalSeconds: number | null;
       elements: Array<{
         name: string;
         startSec: number;

@@ -141,7 +141,7 @@ export function geminiAiDraftGateway(config: { apiKey: string; model?: string })
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
 
   return {
-    async suggestElements(input: VideoDraftRequest): Promise<SuggestedDraftElement[]> {
+    async suggestElements(input: VideoDraftRequest): Promise<VideoDraftResult> {
       const langInstruction = input.language === 'en'
         ? 'Write element names and notes in concise English.'
         : 'Write element names and notes in concise Egyptian/Modern Standard Arabic suitable for factory engineers.';
