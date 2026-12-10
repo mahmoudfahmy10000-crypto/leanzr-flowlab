@@ -16,6 +16,7 @@ import { StudioPage } from './pages/StudioPage.tsx';
 import { MorningPage } from './pages/MorningPage.tsx';
 import { SkillsPage } from './pages/SkillsPage.tsx';
 import { BoardPage } from './pages/BoardPage.tsx';
+import { BlocksPage } from './pages/BlocksPage.tsx';
 import { LadderPage } from './pages/LadderPage.tsx';
 import { ChangeoverPage } from './pages/ChangeoverPage.tsx';
 import { SopPage } from './pages/SopPage.tsx';
@@ -113,6 +114,9 @@ function AppInner() {
     }
     if (section === 'board') {
       return <BoardPage projectId={id} onSignOut={signOut} />;
+    }
+    if (section === 'blocks') {
+      return <BlocksPage projectId={id} onSignOut={signOut} />;
     }
     if (section === 'ladder') {
       return <LadderPage projectId={id} onSignOut={signOut} />;
