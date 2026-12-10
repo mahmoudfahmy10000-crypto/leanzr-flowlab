@@ -145,3 +145,21 @@ test('material per piece survives the sheet round trip, and a bad figure is refu
   const refused = parseTasksCSV(bad, stations);
   assert.match(refused.errors.join(' '), /Material_Per_Unit/);
 });
+
+test('the import errors are said in the screen language when a translator is passed', async () => {
+  const { setActiveLocale, tr } = await import('../i18n/index.tsx');
+  setActiveLocale('ar');
+  const t = (key: string, params?: Record<string, string | number>) => tr(key, params);
+  const stations = [{ id: 'st1', code: 'ST-01', name: 'قص', operatorCount: 1 }] as never[];
+  const result = parseTasksCSV('Code,Name,Duration_s,Station_Code\nA,قص,10,ST-99\nA,,x,ST-01', stations, [], t);
+  assert.ok(result.errors.length >= 3);
+  assert.ok(result.errors.every((error) => /[\u0600-\u06FF]/.test(error)), `every error is in Arabic: ${result.errors.join(' | ')}`);
+  assert.ok(result.errors.some((error) => error.includes('ST-99')), 'and still names the value that was wrong');
+  setActiveLocale('en');
+});
+
+test('with no translator the importer still answers in the same English sentences', () => {
+  const stations = [{ id: 'st1', code: 'ST-01', name: 'قص', operatorCount: 1 }] as never[];
+  const result = parseTasksCSV('Code,Name,Duration_s\nA,قص,x', stations);
+  assert.deepEqual(result.errors, ['Row 2: Duration_s must be a finite positive number; received "x".']);
+});

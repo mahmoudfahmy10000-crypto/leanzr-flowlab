@@ -71,10 +71,22 @@ export function parseProjectJSON(text: string): ReturnType<typeof validateProjec
   return validateProject(candidate);
 }
 
+
+/** An importer's errors are read by the supervisor, so they are said in the screen's language. */
+export type ImportTranslate = (key: string, params?: Record<string, string | number>) => string;
+
+/** Fill a sentence's placeholders without a translator, which is what the English fallback is. */
+const fillSentence = (key: string, params?: Record<string, string | number>) =>
+  params ? key.replace(/\{(\w+)\}/g, (_match, name: string) => String(params[name] ?? '')) : key;
+
+const sayWith = (t?: ImportTranslate) => (key: string, params?: Record<string, string | number>) =>
+  (t ? t(key, params) : fillSentence(key, params));
+
 interface CSVRecord { fields: string[]; line: number }
 
 /** Parse records, rather than physical lines, so quoted CR/LF and escaped quotes survive. */
-export function parseCSVRecords(text: string): { records: CSVRecord[]; errors: string[] } {
+export function parseCSVRecords(text: string, t?: ImportTranslate): { records: CSVRecord[]; errors: string[] } {
+  const say = sayWith(t);
   const records: CSVRecord[] = [];
   let fields: string[] = [];
   let field = '';
@@ -106,12 +118,12 @@ export function parseCSVRecords(text: string): { records: CSVRecord[]; errors: s
     }
     if (char === '"' && state === 'start') { state = 'quoted'; continue; }
     if (char === '"' || state === 'closed') {
-      return { records: [], errors: [`Row ${line}: Invalid CSV quoting. Quote the entire field and escape embedded quotes as "".`] };
+      return { records: [], errors: [say('Row {row}: Invalid CSV quoting. Quote the entire field and escape embedded quotes as "".', { row: line })] };
     }
     field += char;
     state = 'unquoted';
   }
-  if (state === 'quoted') return { records: [], errors: [`Row ${recordLine}: Unterminated quoted CSV field.`] };
+  if (state === 'quoted') return { records: [], errors: [say('Row {row}: Unterminated quoted CSV field.', { row: recordLine })] };
   if (field.length || fields.length || state !== 'start') finishRecord();
   return { records, errors: [] };
 }
@@ -130,22 +142,23 @@ const HEADER_FIELDS: Record<string, CSVColumn> = {
 let importSequence = 0;
 const newTaskId = (): string => `imported-task-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${++importSequence}-${Math.random().toString(36).slice(2)}`}`;
 
-export function parseTasksCSV(csvText: string, existingStations: Workstation[], models: ProductModel[] = []): { tasks: Task[]; errors: string[]; stationDepartments: Record<string, string> } {
-  const parsed = parseCSVRecords(csvText);
+export function parseTasksCSV(csvText: string, existingStations: Workstation[], models: ProductModel[] = [], t?: ImportTranslate): { tasks: Task[]; errors: string[]; stationDepartments: Record<string, string> } {
+  const say = sayWith(t);
+  const parsed = parseCSVRecords(csvText, t);
   if (parsed.errors.length) return { tasks: [], errors: parsed.errors, stationDepartments: {} };
-  if (parsed.records.length < 2) return { tasks: [], errors: ['CSV file is empty or missing data rows.'], stationDepartments: {} };
+  if (parsed.records.length < 2) return { tasks: [], errors: [say('CSV file is empty or missing data rows.')], stationDepartments: {} };
 
   const errors: string[] = [];
   const columns = new Map<CSVColumn, number>();
   parsed.records[0].fields.forEach((header, index) => {
     const key = header.trim().toLowerCase();
     const column = Object.hasOwn(HEADER_FIELDS, key) ? HEADER_FIELDS[key] : undefined;
-    if (!column) errors.push(`Header column ${index + 1}: Unknown column "${header}". Use the exported CSV template.`);
-    else if (columns.has(column)) errors.push(`Header column ${index + 1}: Duplicate column "${header}".`);
+    if (!column) errors.push(say('Header column {index}: Unknown column "{header}". Use the exported CSV template.', { index: index + 1, header }));
+    else if (columns.has(column)) errors.push(say('Header column {index}: Duplicate column "{header}".', { index: index + 1, header }));
     else columns.set(column, index);
   });
   for (const [field, label] of [['code', 'Code'], ['name', 'Name'], ['duration', 'Duration_s']] as const) {
-    if (!columns.has(field)) errors.push(`Required column "${label}" was not found in CSV header.`);
+    if (!columns.has(field)) errors.push(say('Required column "{label}" was not found in CSV header.', { label }));
   }
   const stationIssues = validateLineModel(existingStations, []);
   errors.push(...stationIssues.map(issue => `${issue.path}: ${issue.message}`));
@@ -162,7 +175,7 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
 
   for (const { fields, line } of parsed.records.slice(1)) {
     if (fields.length !== parsed.records[0].fields.length) {
-      errors.push(`Row ${line}: Expected ${parsed.records[0].fields.length} columns, received ${fields.length}.`);
+      errors.push(say('Row {row}: Expected {expected} columns, received {actual}.', { row: line, expected: parsed.records[0].fields.length, actual: fields.length }));
       continue;
     }
     const get = (column: CSVColumn) => columns.has(column) ? fields[columns.get(column)!] : '';
@@ -170,21 +183,21 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
     const name = get('name');
     const durationText = get('duration').trim();
     const duration = Number(durationText);
-    if (!code) errors.push(`Row ${line}: Code must not be empty.`);
-    if (!name.trim()) errors.push(`Row ${line}: Name must not be empty.`);
+    if (!code) errors.push(say('Row {row}: Code must not be empty.', { row: line }));
+    if (!name.trim()) errors.push(say('Row {row}: Name must not be empty.', { row: line }));
     if (!/^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(durationText) || !Number.isFinite(duration) || duration <= 0) {
-      errors.push(`Row ${line}: Duration_s must be a finite positive number; received "${durationText}".`);
+      errors.push(say('Row {row}: Duration_s must be a finite positive number; received "{value}".', { row: line, value: durationText }));
     }
     const normalizedCode = code.toUpperCase();
-    if (codeMap.has(normalizedCode)) errors.push(`Row ${line}: Duplicate task code "${code}".`);
+    if (codeMap.has(normalizedCode)) errors.push(say('Row {row}: Duplicate task code "{code}".', { row: line, code }));
     const categoryText = get('category').trim().toUpperCase() || 'VA';
-    if (!['VA', 'NVAR', 'NVA'].includes(categoryText)) errors.push(`Row ${line}: Category must be VA, NVAR, or NVA.`);
+    if (!['VA', 'NVAR', 'NVA'].includes(categoryText)) errors.push(say('Row {row}: Category must be VA, NVAR, or NVA.', { row: line }));
     const ergonomicsText = get('ergonomics').trim().toLowerCase() || 'low';
-    if (!['low', 'moderate', 'high'].includes(ergonomicsText)) errors.push(`Row ${line}: Ergonomics must be low, moderate, or high.`);
+    if (!['low', 'moderate', 'high'].includes(ergonomicsText)) errors.push(say('Row {row}: Ergonomics must be low, moderate, or high.', { row: line }));
     const stationCode = get('station').trim().toUpperCase();
     let assignedStationId: string | null = null;
     if (stationCode && stationCode !== 'UNASSIGNED') {
-      if (!stationMap.has(stationCode)) errors.push(`Row ${line}: Unknown station code "${get('station')}". Add the station or use UNASSIGNED.`);
+      if (!stationMap.has(stationCode)) errors.push(say('Row {row}: Unknown station code "{code}". Add the station or use UNASSIGNED.', { row: line, code: get('station') }));
       else assignedStationId = stationMap.get(stationCode)!;
     }
     const parseList = (column: 'skills' | 'tools'): string[] | undefined => {
@@ -194,7 +207,7 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
         const list: unknown = JSON.parse(value);
         if (Array.isArray(list) && list.every(item => typeof item === 'string')) return list;
       } catch { /* The error below identifies the actual invalid CSV field. */ }
-      errors.push(`Row ${line}: ${column === 'skills' ? 'Required_Skills' : 'Tools_And_Fixtures'} must be a JSON array of strings.`);
+      errors.push(say('Row {row}: {column} must be a JSON array of strings.', { row: line, column: column === 'skills' ? 'Required_Skills' : 'Tools_And_Fixtures' }));
       return undefined;
     };
     const task: Task = {
@@ -207,10 +220,10 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
     if (requiredSkills !== undefined) task.requiredSkills = requiredSkills;
     if (toolsAndFixtures !== undefined) task.toolsAndFixtures = toolsAndFixtures;
     const kindText = get('kind').trim().toLowerCase();
-    if (kindText && !['manual', 'machine'].includes(kindText)) errors.push(`Row ${line}: Kind must be manual or machine; received "${get('kind')}".`);
+    if (kindText && !['manual', 'machine'].includes(kindText)) errors.push(say('Row {row}: Kind must be manual or machine; received "{value}".', { row: line, value: get('kind') }));
     else if (kindText) task.kind = kindText as 'manual' | 'machine';
     const fixedText = get('fixed').trim().toLowerCase();
-    if (fixedText && !['yes', 'no', 'true', 'false'].includes(fixedText)) errors.push(`Row ${line}: Fixed must be yes or no; received "${get('fixed')}".`);
+    if (fixedText && !['yes', 'no', 'true', 'false'].includes(fixedText)) errors.push(say('Row {row}: Fixed must be yes or no; received "{value}".', { row: line, value: get('fixed') }));
     else if (fixedText === 'yes' || fixedText === 'true') task.fixedStation = true;
     const zoneText = get('zone').trim();
     if (zoneText) task.zoneId = zoneText;
@@ -224,18 +237,18 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
       for (const token of modelsText.split(/[;,|]/).map(value => value.trim()).filter(Boolean)) {
         const id = byName.get(token.toLocaleLowerCase()) ?? byId.get(token.toLocaleLowerCase());
         if (id) routed.push(id);
-        else errors.push(`Row ${line}: Unknown part number "${token}" in Models for task "${code}". Add the model or leave the cell blank for every model.`);
+        else errors.push(say('Row {row}: Unknown part number "{value}" in Models for task "{code}". Add the model or leave the cell blank for every model.', { row: line, value: token, code }));
       }
       if (routed.length && routed.length < models.length) task.modelIds = routed;
       else if (routed.length === models.length) task.modelIds = undefined;
     } else if (modelsText && !models.length) {
-      errors.push(`Row ${line}: Models names part numbers, but this line has none recorded. Add the models or clear the column.`);
+      errors.push(say('Row {row}: Models names part numbers, but this line has none recorded. Add the models or clear the column.', { row: line }));
     }
     const materialText = get('material').trim();
     if (materialText) {
       const value = Number(materialText);
       if (!Number.isFinite(value) || value <= 0) {
-        errors.push(`Row ${line}: Material_Per_Unit must be a number greater than zero, or blank.`);
+        errors.push(say('Row {row}: Material_Per_Unit must be a number greater than zero, or blank.', { row: line }));
       } else {
         task.materialPerUnit = value;
       }
@@ -254,14 +267,14 @@ export function parseTasksCSV(csvText: string, existingStations: Workstation[], 
     for (const token of text.split(/[;,|]/).map(value => value.trim()).filter(Boolean)) {
       const id = codeMap.get(token.toUpperCase());
       if (id) task.predecessors.push(id);
-      else errors.push(`Row ${line}: Unknown predecessor code "${token}" for task "${task.code}".`);
+      else errors.push(say('Row {row}: Unknown predecessor code "{value}" for task "{code}".', { row: line, value: token, code: task.code }));
     }
   }
   for (const { task, text, line } of pendingApart) {
     for (const token of text.split(/[;,|]/).map(value => value.trim()).filter(Boolean)) {
       const id = codeMap.get(token.toUpperCase());
       if (id) (task.apartFrom ??= []).push(id);
-      else errors.push(`Row ${line}: Unknown Apart_From code "${token}" for task "${task.code}".`);
+      else errors.push(say('Row {row}: Unknown Apart_From code "{value}" for task "{code}".', { row: line, value: token, code: task.code }));
     }
   }
   if (!errors.length) errors.push(...validateLineModel(existingStations, tasks).map(issue => `${issue.path}: ${issue.message}`));
@@ -287,16 +300,17 @@ export function sheetToCSV(rows: ReadCell[][]): string {
  * same grid the CSV importer validates, and every problem comes back per row. A file that cannot
  * be read is refused with a sentence, not a stack trace.
  */
-export async function parseTasksWorkbook(bytes: Uint8Array, existingStations: Workstation[], models: ProductModel[] = []): Promise<{ tasks: Task[]; errors: string[]; stationDepartments: Record<string, string> }> {
+export async function parseTasksWorkbook(bytes: Uint8Array, existingStations: Workstation[], models: ProductModel[] = [], t?: ImportTranslate): Promise<{ tasks: Task[]; errors: string[]; stationDepartments: Record<string, string> }> {
+  const say = sayWith(t);
   let sheets;
   try {
     sheets = await readXlsx(bytes);
   } catch {
-    return { tasks: [], errors: ['That file is not a readable Excel workbook. Save the sheet as .xlsx or .csv and try again.'], stationDepartments: {} };
+    return { tasks: [], errors: [say('That file is not a readable Excel workbook. Save the sheet as .xlsx or .csv and try again.')], stationDepartments: {} };
   }
   const sheet = sheets.find((candidate) => candidate.rows.length > 1) ?? sheets[0];
   if (!sheet || sheet.rows.length < 2) {
-    return { tasks: [], errors: [`The sheet "${sheet?.name ?? ''}" has no rows under its header.`], stationDepartments: {} };
+    return { tasks: [], errors: [say('The sheet "{sheet}" has no rows under its header.', { sheet: sheet?.name ?? '' })], stationDepartments: {} };
   }
-  return parseTasksCSV(sheetToCSV(sheet.rows), existingStations, models);
+  return parseTasksCSV(sheetToCSV(sheet.rows), existingStations, models, t);
 }

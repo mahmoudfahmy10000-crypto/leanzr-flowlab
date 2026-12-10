@@ -35,8 +35,8 @@ export function ImportPanel({ project, readOnly, onApply }: {
     // An .xlsx is read as a workbook; anything else is read as CSV. Both land in the same
     // validator, so a row that is wrong is reported the same way whichever file it came from.
     const result = file.name.toLowerCase().endsWith('.xlsx')
-      ? await parseTasksWorkbook(new Uint8Array(await file.arrayBuffer()), project.stations ?? [])
-      : parseTasksCSV(await file.text(), project.stations ?? []);
+      ? await parseTasksWorkbook(new Uint8Array(await file.arrayBuffer()), project.stations ?? [], project.models ?? [], t)
+      : parseTasksCSV(await file.text(), project.stations ?? [], project.models ?? [], t);
     setErrors(result.errors);
     setStationDepartments(result.stationDepartments ?? {});
     if (!result.errors.length) setParsed(result.tasks);
