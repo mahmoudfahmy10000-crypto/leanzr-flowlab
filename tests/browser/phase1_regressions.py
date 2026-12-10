@@ -30,6 +30,15 @@ ROOT = Path(__file__).resolve().parents[2]
 ACTIVE_KEY = "leanzr_flowlab_active_project"
 SAVED_KEY = "leanzr_flowlab_saved_projects"
 RECOVERY_KEY = "leanzr_flowlab_protected_recovery_data"
+# The studio now reads its projects from the API. In demo mode that API is the in-browser
+# mock, which keeps everything under this key, so the fixture is seeded there and the suite
+# opens the project's studio route. The three keys above belong to the localStorage app this
+# suite was first written for; they are still named here for the tests that check the old
+# recovery path.
+DEMO_KEY = "leanzr_demo_v2"
+LOCALE_KEY = "leanzr_locale"
+OWNER_KEY = "leanzr_session_owner"
+PROJECT_ID = "browser-regression-project"
 
 
 def project_fixture():
@@ -86,7 +95,13 @@ class Phase1BrowserRegressions(unittest.TestCase):
         cls.base_url = f"http://127.0.0.1:{port}"
         cls.server = subprocess.Popen(
             ["npm", "run", "dev", "--", f"--port={port}", "--host=127.0.0.1", "--strictPort"],
-            cwd=ROOT, env={**os.environ, "DISABLE_HMR": "true"},
+            # The studio is behind sign-in since the SaaS auth landed, so this suite runs the
+            # app in demo mode: VITE_DEMO=1 swaps the API for the in-browser mock, api.me()
+            # answers at once and the studio is what the page opens on. It keeps the suite a
+            # test of the engineering screens, with no database and no seeded account to
+            # provision in CI. What it does not cover is signing in for real; that needs a
+            # seeded account and a running API, and is noted in tests/browser/README.md.
+            cwd=ROOT, env={**os.environ, "DISABLE_HMR": "true", "VITE_DEMO": "1"},
             stdout=cls.server_log, stderr=subprocess.STDOUT, start_new_session=True,
         )
         cls.addClassCleanup(cls.stop_server)
@@ -136,19 +151,52 @@ class Phase1BrowserRegressions(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.page_errors, [], "The page raised uncaught runtime errors.")
 
-    def load(self, project=None, *, raw=None):
-        value = json.dumps(project if project is not None else project_fixture(), separators=(",", ":")) if raw is None else raw
-        self.context.add_init_script(
+    def seed_script(self, value):
+        """Put the fixture in the demo store and open in English, once per browser context."""
+        data = json.loads(value)
+        state = {
+            "projects": [{
+                "meta": {
+                    "id": PROJECT_ID, "name": data["name"], "partNumber": data.get("partNumber", ""),
+                    "plantLocation": data.get("plantLocation", ""), "revision": 1, "archived": False,
+                    "createdAt": data["lastModified"], "updatedAt": data["lastModified"],
+                    "updatedBy": "demo-user", "createdBy": "demo-user",
+                    "updatedByName": "Browser regression", "createdByName": "Browser regression",
+                    "access": "write", "shares": [],
+                },
+                "data": data,
+                "revisions": [{"revision": 1, "note": "created", "createdAt": data["lastModified"],
+                               "createdByName": "Browser regression"}],
+            }],
+            "studies": [],
+        }
+        return (
             "if (!sessionStorage.getItem('phase1-regression-seeded')) {"
-            f"localStorage.setItem({json.dumps(ACTIVE_KEY)}, {json.dumps(value)});"
+            f"localStorage.setItem({json.dumps(DEMO_KEY)}, {json.dumps(json.dumps(state))});"
+            f"localStorage.setItem({json.dumps(LOCALE_KEY)}, 'en');"
+            # The app clears every leanzr_* key on boot when the stored owner is not the signed-in
+            # one, so the demo user has to be named as the owner before the app reads the store.
+            f"localStorage.setItem({json.dumps(OWNER_KEY)}, 'demo-user');"
             "sessionStorage.setItem('phase1-regression-seeded', 'true');}"
         )
-        self.page.goto(self.base_url)
+
+    def load(self, project=None, *, raw=None):
+        value = json.dumps(project if project is not None else project_fixture(), separators=(",", ":")) if raw is None else raw
+        self.context.add_init_script(self.seed_script(value))
+        self.page.goto(f"{self.base_url}#/p/{PROJECT_ID}/studio")
         expect(self.page.get_by_test_id("engineering-status")).to_be_visible()
         return value
 
     def raw_active(self):
-        return self.page.evaluate("key => localStorage.getItem(key)", ACTIVE_KEY)
+        # The project the studio is editing, as the demo API stored it.
+        return self.page.evaluate(
+            """([key, id]) => {
+                const state = JSON.parse(localStorage.getItem(key) || '{"projects":[]}');
+                const found = (state.projects || []).find((entry) => entry.meta.id === id);
+                return found ? JSON.stringify(found.data) : null;
+            }""",
+            [DEMO_KEY, PROJECT_ID],
+        )
 
     def active_project(self):
         return json.loads(self.raw_active())

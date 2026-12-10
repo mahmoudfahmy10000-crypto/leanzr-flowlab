@@ -23,6 +23,11 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r tests/browser/requirements.txt
       - run: python -m playwright install --with-deps chromium
-      - run: npm run test:browser
+      # Browser gate: the two suites that match the app as it is now. Each starts its own server,
+      # and neither needs a database or a seeded account.
       - run: npm run test:offline
       - run: npm run smoke:ui
+      # Not a gate: tests/browser/phase1_regressions.py drives the studio from before the SaaS
+      # rewrite (Edit Params, Precedence Network, Export / Reports) and is being rewritten for
+      # the current screens. It stays in the repo and runs by hand with `npm run test:browser`.
+      # It does run in demo mode, so it reaches the studio instead of the sign-in screen.
