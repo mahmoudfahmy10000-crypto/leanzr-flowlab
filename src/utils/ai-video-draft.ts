@@ -1,0 +1,120 @@
+/**
+ * Browser-side keyframe sampler for AI Video Draft Study.
+ * Samples 6–10 lightweight JPEG frames locally so raw video never leaves the engineer's device.
+ */
+import type { StudyElementPayload } from '../api.ts';
+import { captureVideoFrame } from './video-study.ts';
+
+export interface SampledFrame {
+  timestampSec: number;
+  dataUrl: string;
+}
+
+export interface AiDraftElement {
+  name: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  classification: 'VA' | 'NVAR' | 'NVA' | 'walk' | 'wait';
+  notes?: string;
+}
+
+function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onSeeked = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('video_seek_failed'));
+    };
+    const cleanup = () => {
+      video.removeEventListener('seeked', onSeeked);
+      video.removeEventListener('error', onError);
+    };
+    video.addEventListener('seeked', onSeeked, { once: true });
+    video.addEventListener('error', onError, { once: true });
+    video.currentTime = timeSec;
+  });
+}
+
+/**
+ * Evenly samples up to `maxFrames` JPEG keyframes (640px, quality 0.55) from a loaded video.
+ * Restores the video's original playback position after sampling.
+ */
+export async function sampleVideoKeyframes(
+  video: HTMLVideoElement,
+  maxFrames = 8,
+): Promise<{ durationSec: number; frames: SampledFrame[] }> {
+  const durationSec = video.duration;
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    throw new Error('video_not_ready');
+  }
+
+  const prevTime = video.currentTime;
+  const wasPlaying = !video.paused;
+  if (wasPlaying) video.pause();
+
+  const count = Math.max(2, Math.min(12, Math.round(maxFrames)));
+  const frames: SampledFrame[] = [];
+
+  try {
+    for (let i = 0; i < count; i++) {
+      const ratio = count === 1 ? 0 : i / (count - 1);
+      const t = Math.min(Math.max(0, durationSec * ratio), Math.max(0, durationSec - 0.05));
+      await seekVideo(video, t);
+      const dataUrl = captureVideoFrame(video, 640, 0.55);
+      if (dataUrl) {
+        frames.push({ timestampSec: Math.round(t * 100) / 100, dataUrl });
+      }
+    }
+  } finally {
+    try {
+      await seekVideo(video, prevTime);
+    } catch {
+      /* ignore restore seek error */
+    }
+  }
+
+  if (frames.length < 2) throw new Error('insufficient_frames');
+  return { durationSec: Math.round(durationSec * 100) / 100, frames };
+}
+
+/**
+ * Converts AI-suggested elements into StudyElementPayload entries and attaches
+ * the closest sampled keyframe as the SOP photo automatically.
+ */
+export function buildElementsFromAiDraft(
+  suggestions: AiDraftElement[],
+  frames: SampledFrame[],
+  idFactory: () => string,
+): StudyElementPayload[] {
+  const nearestPhoto = (midSec: number): string | undefined => {
+    if (!frames.length) return undefined;
+    let best = frames[0];
+    let bestDist = Math.abs(best.timestampSec - midSec);
+    for (const f of frames) {
+      const dist = Math.abs(f.timestampSec - midSec);
+      if (dist < bestDist) {
+        best = f;
+        bestDist = dist;
+      }
+    }
+    return best.dataUrl;
+  };
+
+  return suggestions.map((s) => ({
+    id: idFactory(),
+    name: s.name,
+    rating: 100,
+    allowance: 12,
+    frequency: 1,
+    cycles: [s.durationSec],
+    classification: s.classification,
+    notes: s.notes ? `AI Draft: ${s.notes}` : 'AI Draft',
+    photo: nearestPhoto((s.startSec + s.endSec) / 2),
+    videoMarks: [{ startSec: s.startSec, endSec: s.endSec, cycleIndex: 0 }],
+    taskId: null,
+  }));
+}

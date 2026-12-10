@@ -261,4 +261,9 @@ export const demoApi = {
     save(state);
     return delay({ project: { revision: project.meta.revision }, data: project.data, applied, skipped });
   },
+  aiVideoDraft: async (_body: {
+    durationSec: number;
+    language?: 'ar' | 'en';
+    frames: { timestampSec: number; dataUrl: string }[];
+  }) => Promise.reject(new ApiRequestError(503, 'ai_not_configured', 'ai_not_configured', null)),
 };

@@ -11,7 +11,9 @@ import { Banner, LanguageToggle, Spinner, buttonClass, ghostButtonClass } from '
 import { evaluateProject } from '../utils/evaluate.ts';
 import { buildSop, type SopClass } from '../utils/sop.ts';
 import { elementStandardTime } from '../../shared/study-math.mjs';
-import { navigate } from '../router.ts';
+import { navigate, useRoute } from '../router.ts';
+import { ShopFloorKiosk } from '../components/ShopFloorKiosk.tsx';
+import { qrToSvgDataUrl } from '../utils/qr-svg.ts';
 import { apiErrorMessage } from '../api-errors.ts';
 
 /**
@@ -33,6 +35,9 @@ const classLabel: Record<SopClass, string> = {
 
 export function SopPage({ projectId, studyId, onBack }: { projectId: string; studyId?: string; onBack: () => void }) {
   const { t, formatNumber } = useI18n();
+  const route = useRoute();
+  const [kioskMode, setKioskMode] = useState(() => route.query.get('kiosk') === '1');
+  const [kioskStation, setKioskStation] = useState<string | null>(() => route.query.get('station'));
   const { state, load } = useProject(projectId);
   const [study, setStudy] = useState<StudyPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +76,24 @@ export function SopPage({ projectId, studyId, onBack }: { projectId: string; stu
     );
   }
 
+  if (kioskMode) {
+    return (
+      <ShopFloorKiosk
+        projectName={doc.projectName}
+        studyTitle={doc.title}
+        taktSeconds={doc.taktSeconds}
+        stations={doc.stations}
+        initialStationCode={kioskStation}
+        onExit={() => setKioskMode(false)}
+      />
+    );
+  }
+
+  const stationQrUrl = (stationCode: string) => {
+    const base = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
+    return qrToSvgDataUrl(`${base}#/p/${projectId}/sop/${studyId ?? ''}?kiosk=1&station=${encodeURIComponent(stationCode)}`);
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900/50 print:hidden">
@@ -81,6 +104,7 @@ export function SopPage({ projectId, studyId, onBack }: { projectId: string; stu
           </div>
           <div className="flex items-center gap-2">
             <LanguageToggle />
+            <button type="button" className={buttonClass} onClick={() => { setKioskStation(doc.stations[0]?.code ?? null); setKioskMode(true); }}>شاشة الصالة (Kiosk)</button>
             <button type="button" className={buttonClass} onClick={() => window.print()}>{t('Print')}</button>
             <button type="button" className={ghostButtonClass} onClick={onBack}>{t('Back to the study')}</button>
             <button type="button" className={ghostButtonClass} onClick={() => navigate(`/p/${projectId}`)}>{t('Morning plan')}</button>
@@ -117,13 +141,28 @@ export function SopPage({ projectId, studyId, onBack }: { projectId: string; stu
 
           {doc.stations.map((station) => (
             <section key={station.code} className="break-inside-avoid">
-              <div className="flex items-baseline justify-between border-b border-slate-400 pb-1">
-                <h2 className="text-base font-bold">{station.code} · {station.name}</h2>
-                <span className="text-xs tabular-nums">
-                  {t('Stage time')}: {station.totalTime === null ? '—' : `${formatNumber(station.totalTime, 1)}s`}
-                  {' · '}
-                  {t('Value-adding steps')}: {station.vaSteps}/{station.steps.length}
-                </span>
+              <div className="flex items-center justify-between gap-3 border-b border-slate-400 pb-1">
+                <div>
+                  <h2 className="text-base font-bold">{station.code} · {station.name}</h2>
+                  <span className="text-xs tabular-nums">
+                    {t('Stage time')}: {station.totalTime === null ? '—' : `${formatNumber(station.totalTime, 1)}s`}
+                    {' · '}
+                    {t('Value-adding steps')}: {station.vaSteps}/{station.steps.length}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="rounded border border-slate-400 px-2 py-1 text-[10px] font-semibold text-slate-800 print:hidden"
+                    onClick={() => { setKioskStation(station.code); setKioskMode(true); }}
+                  >
+                    عرض تابلت
+                  </button>
+                  {(() => {
+                    const qr = stationQrUrl(station.code);
+                    return qr ? <img src={qr} alt={`QR ${station.code}`} className="h-12 w-12 border border-slate-300" /> : null;
+                  })()}
+                </div>
               </div>
               {station.steps.length === 0 ? (
                 <p className="py-2 text-xs text-slate-600">{t('No step of this study is recorded on this stage.')}</p>
