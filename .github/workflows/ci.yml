@@ -27,7 +27,6 @@ jobs:
       # and neither needs a database or a seeded account.
       - run: npm run test:offline
       - run: npm run smoke:ui
-      # Not a gate: tests/browser/phase1_regressions.py drives the studio from before the SaaS
-      # rewrite (Edit Params, Precedence Network, Export / Reports) and is being rewritten for
-      # the current screens. It stays in the repo and runs by hand with `npm run test:browser`.
-      # It does run in demo mode, so it reaches the studio instead of the sign-in screen.
+      # Not a gate: tests/browser/phase1_regressions.py was rewritten for the current studio and
+      # passes by hand with `npm run test:browser`. Making it a gate changes what a red build
+      # means, so that is the owner's call rather than part of the rewrite.
