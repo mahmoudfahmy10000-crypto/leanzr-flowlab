@@ -174,6 +174,8 @@ export function evaluateLabourModel({
  * A vacancy that cannot be filled stays visible with the minimum level that
  * would work, so nobody reads a number the line cannot produce.
  */
+const movedTaskIds = (steps) => new Set(steps.map((step) => step.id));
+
 /** Whether a station can take this step: its tools, its skills, and the side it works from. */
 function stationAcceptsStep(station, task) {
   const caps = (station.capabilities ?? []).map((entry) => String(entry).trim().toLocaleLowerCase()).filter(Boolean);
@@ -333,12 +335,39 @@ export function planAbsence({
         }
       }
 
-      // 4. Nobody to move and nobody standing there: the steps move to the neighbours that can
-      //    take them. A station that still has a person keeps its work and simply runs slower.
+      // 4. Nobody to move and nobody standing there: the station merges into a neighbour that can
+      //    take all of its steps, in one move. Moving the steps one at a time collides with the
+      //    station's own order (a step whose successor is still behind it cannot travel), which
+      //    used to report a station as stopped when the line could simply absorb it.
       if (!holds() && standing[station.id].length === 0) {
         const steps = nextTasks.filter((task) => task.assignedStationId === station.id);
+        const fromIndex = indexOf.get(station.id) ?? 0;
+        const neighbours = stations
+          .map((candidate, index) => ({ candidate, index, distance: Math.abs(index - fromIndex) }))
+          .filter((entry) => entry.candidate.id !== station.id)
+          .sort((a, b) => a.distance - b.distance || a.index - b.index);
+        const merged = neighbours.find((entry) => {
+          if (!steps.every((step) => stationAcceptsStep(entry.candidate, step))) return false;
+          const moved = new Map(steps.map((step) => [step.id, entry.candidate.id]));
+          const stationOf = (task) => moved.get(task.id) ?? task.assignedStationId ?? null;
+          return nextTasks.every((task) => {
+            const at = stationOf(task) ? indexOf.get(stationOf(task)) : null;
+            if (at === undefined || at === null) return true;
+            return (task.predecessors ?? []).every((id) => {
+              const other = nextTasks.find((candidate) => candidate.id === id);
+              const otherAt = other ? indexOf.get(stationOf(other) ?? '') : null;
+              return otherAt === undefined || otherAt === null || otherAt <= at;
+            });
+          });
+        });
+        if (merged) {
+          nextTasks = nextTasks.map((task) => (movedTaskIds(steps).has(task.id) ? { ...task, assignedStationId: merged.candidate.id } : task));
+          for (const step of steps) {
+            splits.push({ taskCode: step.code, taskName: step.name ?? '', fromCode: station.code, toCode: merged.candidate.code });
+          }
+        }
         const placed = [];
-        for (const step of steps) {
+        for (const step of (merged ? [] : steps)) {
           const fromIndex = indexOf.get(station.id) ?? 0;
           const order = stations
             .map((candidate, index) => ({ candidate, index, distance: Math.abs(index - fromIndex) }))

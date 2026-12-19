@@ -235,3 +235,30 @@ test('absence: a station covered by a move is not reported as having no replacem
   assert.equal(weld.uncovered.length, 0, 'nothing is reported as unfilled');
   assert.equal(slow.status !== 'uncovered_stations', true);
 });
+
+test('absence: an emptied station merges into its neighbour in one move, even when its steps are ordered', () => {
+  // Two steps that must run in order inside ST-01: neither can travel alone (its successor is still
+  // behind it), so the station has to move as a whole. Moving them one at a time reported the
+  // station as stopped while the line could simply absorb it.
+  const trio = [
+    { id: 'b1', code: 'ST-01', name: 'Cut', operatorCount: 1, labourMode: 'fixed' },
+    { id: 'b2', code: 'ST-02', name: 'Weld', operatorCount: 1, labourMode: 'fixed' },
+  ];
+  const trioTasks = [
+    { id: 'q1', code: 'OP-010', name: 'cut A', duration: 20, predecessors: [], assignedStationId: 'b1' },
+    { id: 'q2', code: 'OP-020', name: 'cut B', duration: 20, predecessors: ['q1'], assignedStationId: 'b1' },
+    { id: 'q3', code: 'OP-030', name: 'weld', duration: 30, predecessors: ['q2'], assignedStationId: 'b2' },
+  ];
+  const plan = planAbsence({
+    stations: trio, tasks: trioTasks,
+    workers: [{ id: 'x1', name: 'Ali', stationLevels: { b2: 'expert' } }, { id: 'x2', name: 'Sara', stationLevels: { b1: 'expert' } }],
+    levels, stationWorkers: { b1: ['x2'], b2: ['x1'] }, absentWorkerIds: ['x2'],
+    taktTimeSeconds: 60, availableSecondsPerShift: 27600,
+  });
+  const cut = plan.changes.find((change) => change.stationId === 'b1');
+  assert.equal(plan.lineDown, false, 'the station merged instead of stopping the line');
+  assert.equal(cut.splits.length, 2, 'both steps moved together');
+  assert.ok(cut.splits.every((split) => split.toCode === 'ST-02'));
+  assert.equal(plan.tasks.find((task) => task.id === 'q1').assignedStationId, 'b2');
+  assert.ok(plan.after.capacityPerShift !== null);
+});

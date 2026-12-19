@@ -43,11 +43,24 @@ export interface StationAfter {
   unmanned: boolean;
 }
 
+export interface RemovalOption {
+  id: string;
+  name: string;
+  /** What the line would make if this person were the one taken off. Null when it cannot run. */
+  capacityAfter: number | null;
+  /** Units the shift would lose against the full crew. */
+  unitsLost: number | null;
+  /** True for the person the plan actually takes off. */
+  chosen: boolean;
+}
+
 export interface CrewWhatIf {
   fromWorkers: number;
   toWorkers: number;
   /** Who leaves the line, in the order the engine took them out. */
   removed: { id: string; name: string }[];
+  /** Every person who could have been taken off, with what each choice would cost. */
+  alternatives: RemovalOption[];
   cards: CardAssignment[];
   moves: { workerId: string; name: string; fromCode: string | null; toCode: string }[];
   splits: { taskCode: string; fromCode: string; toCode: string }[];
@@ -135,13 +148,28 @@ export function crewWhatIf(
     .filter((fill) => fill.fromCode)
     .map((fill) => ({ workerId: fill.workerId, name: fill.name, fromCode: fill.fromCode ?? null, toCode: change.stationCode })));
   const splits = plan.changes.flatMap((change) => change.splits);
+  const fullCrew = absencePlan(project, []);
   const beforeUnits = result.planUnitsPerShift;
+  const alternatives: RemovalOption[] = (project.workers ?? []).map((worker) => {
+    const trial = absencePlan(project, [worker.id]);
+    const capacity = trial.nowUnitsPerShift;
+    return {
+      id: worker.id,
+      name: worker.name,
+      capacityAfter: capacity,
+      unitsLost: fullCrew.nowUnitsPerShift !== null && capacity !== null
+        ? fullCrew.nowUnitsPerShift - capacity
+        : null,
+      chosen: removedIds.includes(worker.id),
+    };
+  }).sort((a, b) => (b.capacityAfter ?? -1) - (a.capacityAfter ?? -1));
   const afterUnits = result.nowUnitsPerShift;
   const differenceUnits = beforeUnits !== null && afterUnits !== null ? afterUnits - beforeUnits : null;
   return {
     fromWorkers: (project.workers ?? []).length,
     toWorkers: (project.workers ?? []).length - removedIds.length,
     removed: removedIds.map((id) => ({ id, name: nameOf.get(id) ?? id })),
+    alternatives,
     cards,
     moves,
     splits,
