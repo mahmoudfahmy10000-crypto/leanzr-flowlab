@@ -342,9 +342,11 @@ export function planAbsence({
       if (!holds() && standing[station.id].length === 0) {
         const steps = nextTasks.filter((task) => task.assignedStationId === station.id);
         const fromIndex = indexOf.get(station.id) ?? 0;
+        // Only a neighbour with somebody standing on it can absorb the work: piling steps onto an
+        // empty station moves the problem instead of solving it.
         const neighbours = stations
           .map((candidate, index) => ({ candidate, index, distance: Math.abs(index - fromIndex) }))
-          .filter((entry) => entry.candidate.id !== station.id)
+          .filter((entry) => entry.candidate.id !== station.id && standing[entry.candidate.id].length > 0)
           .sort((a, b) => a.distance - b.distance || a.index - b.index);
         const merged = neighbours.find((entry) => {
           if (!steps.every((step) => stationAcceptsStep(entry.candidate, step))) return false;
@@ -371,7 +373,7 @@ export function planAbsence({
           const fromIndex = indexOf.get(station.id) ?? 0;
           const order = stations
             .map((candidate, index) => ({ candidate, index, distance: Math.abs(index - fromIndex) }))
-            .filter((entry) => entry.candidate.id !== station.id)
+            .filter((entry) => entry.candidate.id !== station.id && standing[entry.candidate.id].length > 0)
             .sort((a, b) => a.distance - b.distance || a.index - b.index);
           const targetStation = order.find((entry) => {
             if (!stationAcceptsStep(entry.candidate, step)) return false;

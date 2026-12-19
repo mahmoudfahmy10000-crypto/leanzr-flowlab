@@ -262,3 +262,52 @@ test('absence: an emptied station merges into its neighbour in one move, even wh
   assert.equal(plan.tasks.find((task) => task.id === 'q1').assignedStationId, 'b2');
   assert.ok(plan.after.capacityPerShift !== null);
 });
+
+test('absence: work only moves onto a station that has somebody standing on it', () => {
+  const three = [
+    { id: 'c1', code: 'ST-01', name: 'Cut', operatorCount: 1, labourMode: 'fixed' },
+    { id: 'c2', code: 'ST-02', name: 'Weld', operatorCount: 1, labourMode: 'fixed' },
+    { id: 'c3', code: 'ST-03', name: 'Pack', operatorCount: 1, labourMode: 'fixed' },
+  ];
+  const threeTasks = [
+    { id: 'r1', code: 'OP-010', name: 'cut', duration: 20, predecessors: [], assignedStationId: 'c1' },
+    { id: 'r2', code: 'OP-020', name: 'weld', duration: 20, predecessors: ['r1'], assignedStationId: 'c2' },
+    { id: 'r3', code: 'OP-030', name: 'pack', duration: 20, predecessors: ['r2'], assignedStationId: 'c3' },
+  ];
+  const crewOf = [
+    { id: 'z1', name: 'Ali', stationLevels: { c1: 'expert' } },
+    { id: 'z2', name: 'Sara', stationLevels: { c2: 'expert' } },
+    { id: 'z3', name: 'Omar', stationLevels: { c3: 'expert' } },
+  ];
+  const plan = planAbsence({
+    stations: three, tasks: threeTasks, workers: crewOf, levels,
+    stationWorkers: { c1: ['z1'], c2: ['z2'], c3: ['z3'] }, absentWorkerIds: ['z1'],
+    taktTimeSeconds: 60, availableSecondsPerShift: 27600,
+  });
+  const cut = plan.changes.find((change) => change.stationId === 'c1');
+  assert.equal(cut.splits.length, 1);
+  assert.equal(cut.splits[0].toCode, 'ST-02', 'the step lands where somebody stands');
+  assert.equal(plan.lineDown, false);
+
+  // A neighbouring station with nobody on it, and a tool the others do not have: there is nowhere
+  // to put the work, so the line stops at that station instead of piling steps onto an empty one.
+  const tooled = [
+    { ...three[0], capabilities: ['press'] },
+    { ...three[1], capabilities: ['welder'] },
+    { ...three[2], capabilities: ['bench'] },
+  ];
+  const tooledTasks = [
+    { ...threeTasks[0], toolsAndFixtures: ['press'] },
+    { ...threeTasks[1], toolsAndFixtures: ['welder'] },
+    { ...threeTasks[2], toolsAndFixtures: ['bench'] },
+  ];
+  const noNeighbour = planAbsence({
+    stations: tooled, tasks: tooledTasks, workers: crewOf, levels,
+    stationWorkers: { c1: ['z1'], c2: [], c3: ['z3'] }, absentWorkerIds: ['z1'],
+    taktTimeSeconds: 60, availableSecondsPerShift: 27600,
+  });
+  const stuck = noNeighbour.changes.find((change) => change.stationId === 'c1');
+  assert.equal(stuck.splits.length, 0, 'nothing is moved onto an empty or unable station');
+  assert.equal(noNeighbour.tasks.find((task) => task.id === 'r1').assignedStationId, 'c1');
+  assert.equal(noNeighbour.lineDown, true, 'and the line is reported as stopped at that station');
+});
