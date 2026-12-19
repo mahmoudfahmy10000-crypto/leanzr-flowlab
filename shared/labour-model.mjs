@@ -368,7 +368,10 @@ export function planAbsence({
 
       // 5. Whatever still cannot hold takt stays visible, with the slowest level that would work.
       const workLeft = nextTasks.filter((task) => task.assignedStationId === station.id);
-      if (!holds() && (standing[station.id].length > 0 || workLeft.length > 0)) {
+      // Only a vacancy that nobody took is a gap: a station that was covered but still runs slower
+      // than takt is reported by the line's own numbers, not as "no replacement".
+      const vacanciesLeft = lost.length - filled.length;
+      if (vacanciesLeft > 0 && !holds() && (standing[station.id].length > 0 || workLeft.length > 0)) {
         let minLevel = null;
         const baseTime = view?.baseTime ?? 0;
         if (taktTimeSeconds > 0 && baseTime > 0) {

@@ -222,3 +222,16 @@ test('absence: when nothing can take the steps the station is down, and the plan
   assert.equal(plan.after.capacityPerShift, null);
   assert.equal(plan.status, 'uncovered_stations');
 });
+
+test('absence: a station covered by a move is not reported as having no replacement', () => {
+  // ST-02 loses its person and is covered by Omar, but the station still runs slower than takt
+  // with him there. That is a slower line, not a vacancy nobody filled.
+  const slow = planAbsence({
+    stations: line, tasks: lineTasks, workers: crew, levels, stationWorkers: crewPlaces,
+    absentWorkerIds: ['w2'], taktTimeSeconds: 10, availableSecondsPerShift: 27600,
+  });
+  const weld = slow.changes.find((change) => change.stationId === 'a2');
+  assert.equal(weld.filled.length, 1, 'the station is covered');
+  assert.equal(weld.uncovered.length, 0, 'nothing is reported as unfilled');
+  assert.equal(slow.status !== 'uncovered_stations', true);
+});
