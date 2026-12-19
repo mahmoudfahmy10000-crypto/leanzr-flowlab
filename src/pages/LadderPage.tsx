@@ -170,6 +170,21 @@ export function LadderPage({ projectId, onSignOut }: { projectId: string; onSign
                     {size === crewCount - 1 ? ` (${t('One fewer')})` : ''}
                   </button>
                 ))}
+              <label className="ms-2 flex items-center gap-2 text-xs text-slate-400">
+                {t('Or type a size')}
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={crewCount}
+                  value={chosenSize}
+                  onChange={(event) => {
+                    const next = Number(event.target.value);
+                    if (Number.isFinite(next) && next >= 1 && next <= crewCount) setCrewSize(next);
+                  }}
+                  className="w-16 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-sm tabular-nums text-slate-100"
+                />
+              </label>
               {DEFAULT_HEADCOUNTS.filter((size) => size > crewCount).map((size) => (
                 <span
                   key={`big-${size}`}
@@ -184,8 +199,8 @@ export function LadderPage({ projectId, onSignOut }: { projectId: string; onSign
             <div className="grid gap-2 sm:grid-cols-4">
               {[
                 { label: t('Workers'), value: `${formatNumber(whatIf.toWorkers, 0)} / ${formatNumber(whatIf.fromWorkers, 0)}` },
-                { label: t('Pieces a shift'), value: whatIf.before.capacityPerShift === null ? '—' : `${formatNumber(whatIf.before.capacityPerShift, 0)} → ${whatIf.after.capacityPerShift === null ? '—' : formatNumber(whatIf.after.capacityPerShift, 0)}` },
-                { label: t('Difference from the plan'), value: whatIf.difference.units === null ? '—' : formatNumber(whatIf.difference.units, 0) },
+                { label: t('Pieces a shift'), value: whatIf.before.capacityPerShift === null ? '—' : `${formatNumber(Math.floor(whatIf.before.capacityPerShift), 0)} → ${whatIf.after.capacityPerShift === null ? '—' : formatNumber(Math.floor(whatIf.after.capacityPerShift), 0)}` },
+                { label: t('Difference from the plan'), value: whatIf.difference.units === null ? '—' : formatNumber(Math.round(whatIf.difference.units), 0) },
                 { label: t('Minutes to recover the plan'), value: whatIf.difference.minutesToRecover === null ? '—' : formatNumber(Math.ceil(whatIf.difference.minutesToRecover), 0) },
               ].map((card) => (
                 <div key={card.label} className="rounded-lg border border-slate-800 bg-slate-950 p-2 text-center">
@@ -223,7 +238,7 @@ export function LadderPage({ projectId, onSignOut }: { projectId: string; onSign
                       {whatIf.alternatives.map((option) => (
                         <tr key={`alt-${option.id}`} className={`border-t border-slate-800 ${option.chosen ? 'bg-amber-950/30' : ''}`}>
                           <td className="px-2 py-1">{option.name}</td>
-                          <td className="px-2 py-1 tabular-nums">{option.capacityAfter === null ? '—' : formatNumber(option.capacityAfter, 0)}</td>
+                          <td className="px-2 py-1 tabular-nums">{option.capacityAfter === null ? '—' : formatNumber(Math.floor(option.capacityAfter), 0)}</td>
                           <td className="px-2 py-1 tabular-nums">{option.unitsLost === null ? '—' : formatNumber(option.unitsLost, 0)}</td>
                           <td className="px-2 py-1">{option.chosen ? t('Yes') : ''}</td>
                         </tr>

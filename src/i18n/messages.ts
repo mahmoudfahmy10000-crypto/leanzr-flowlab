@@ -1267,4 +1267,5 @@ export const ar: Record<string, string> = {
   'Holds it': 'مين شايله',
   'Card time': 'زمن الكارت',
   'Came from': 'اتنقل من',
+  'Or type a size': 'أو اكتب العدد',
 };
