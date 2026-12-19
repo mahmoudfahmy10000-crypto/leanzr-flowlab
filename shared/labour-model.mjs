@@ -119,7 +119,14 @@ export function evaluateLabourModel({
     station, tasks, workers, levels, assignedIds: stationWorkers[station.id] ?? [], taktTimeSeconds,
   }));
   const computable = views.filter((view) => view.effectiveCycle !== null && view.effectiveCycle > 0);
-  const lineCycle = computable.length ? Math.max(...computable.map((view) => view.effectiveCycle)) : null;
+  // A station that has work but nobody able to run it stops the line: units do not flow past it.
+  // Its cycle is therefore not dropped from the maximum, which used to make the line look faster
+  // the moment a station emptied.
+  const stopped = views.filter((view) => view.baseTime > 0 && (view.effectiveCycle === null || view.effectiveCycle <= 0));
+  const lineDown = stopped.length > 0;
+  const lineCycle = lineDown
+    ? null
+    : (computable.length ? Math.max(...computable.map((view) => view.effectiveCycle)) : null);
   const bottleneck = computable.length
     ? computable.reduce((worst, view) => (view.effectiveCycle > worst.effectiveCycle ? view : worst), computable[0])
     : null;
@@ -135,6 +142,7 @@ export function evaluateLabourModel({
   if (unmannedStations.length) flags.push('unmanned_stations');
   if (shortStations.length) flags.push('short_staffed');
   if (lineCycle === null) flags.push('no_computable_cycle');
+  if (lineDown) flags.push('line_down');
   const meetsTakt = Boolean(taktTimeSeconds > 0 && lineCycle !== null && lineCycle <= taktTimeSeconds + 1e-9);
 
   return {
@@ -146,6 +154,10 @@ export function evaluateLabourModel({
     meetsTakt,
     bottleneckStationId: bottleneck?.stationId ?? null,
     bottleneckCode: bottleneck?.code ?? null,
+    /** True when a station with work has nobody able to run it: the line does not run. */
+    lineDown,
+    /** The stations that stop the line, in station order. */
+    stoppedStations: stopped.map((view) => ({ stationId: view.stationId, code: view.code, name: view.name })),
     totalOperators,
     unknownStations: unknownStations.map((view) => ({ stationId: view.stationId, code: view.code, name: view.name, workers: view.unknownWorkers })),
     unmannedStations: unmannedStations.map((view) => ({ stationId: view.stationId, code: view.code, name: view.name })),
@@ -162,79 +174,205 @@ export function evaluateLabourModel({
  * A vacancy that cannot be filled stays visible with the minimum level that
  * would work, so nobody reads a number the line cannot produce.
  */
+/** Whether a station can take this step: its tools, its skills, and the side it works from. */
+function stationAcceptsStep(station, task) {
+  const caps = (station.capabilities ?? []).map((entry) => String(entry).trim().toLocaleLowerCase()).filter(Boolean);
+  const needs = (task.toolsAndFixtures ?? []).map((entry) => String(entry).trim().toLocaleLowerCase()).filter(Boolean);
+  if (caps.length && needs.some((need) => !caps.includes(need))) return false;
+  const skills = (station.skills ?? []).map((entry) => String(entry).trim().toLocaleLowerCase()).filter(Boolean);
+  const required = (task.requiredSkills ?? []).map((entry) => String(entry).trim().toLocaleLowerCase()).filter(Boolean);
+  if (skills.length && required.some((need) => !skills.includes(need))) return false;
+  const side = station.side ?? 'center';
+  if ((task.side === 'L' && side === 'R') || (task.side === 'R' && side === 'L')) return false;
+  return true;
+}
+
+/**
+ * Absence plan with named workers, in the order a factory covers a gap:
+ *   1. somebody already standing on the station covers it;
+ *   2. a qualified person from the same department, best level at that station first;
+ *   3. a qualified person from another department, best level first;
+ *   4. failing both, the station's steps move to the neighbouring stations that can take them;
+ *   5. only then is the station down, and the plan says so with the units it costs.
+ *
+ * Two rules hold throughout: a station never gives up its only person, and the bottleneck station
+ * never gives anybody up at all — covering one station must not break the one that sets the pace.
+ * A worker with no recorded level is offered as a decision, never assumed. A vacancy that cannot be
+ * filled stays visible with the minimum level that would work.
+ */
 export function planAbsence({
   stations, tasks, workers = [], levels = DEFAULT_SKILL_LEVELS, stationWorkers = {},
   absentWorkerIds = [], availableSecondsPerShift = 0, taktTimeSeconds = null,
 }) {
   const absent = new Set(absentWorkerIds);
+  const levelMap = levelById(levels);
+  const stationById = new Map(stations.map((station) => [station.id, station]));
+  const indexOf = new Map(stations.map((station, index) => [station.id, index]));
+  const departmentOf = (value) => String(value ?? '').trim().toLocaleLowerCase();
+  const homeOf = new Map();
+  for (const station of stations) for (const id of stationWorkers[station.id] ?? []) homeOf.set(id, station.id);
+
   const before = evaluateLabourModel({ stations, tasks, workers, levels, stationWorkers, availableSecondsPerShift, taktTimeSeconds });
-  const next = {};
-  for (const station of stations) {
-    next[station.id] = (stationWorkers[station.id] ?? []).filter((id) => !absent.has(id));
-  }
-  const busy = new Set(Object.values(next).flat());
+
+  let standing = {};
+  for (const station of stations) standing[station.id] = (stationWorkers[station.id] ?? []).filter((id) => !absent.has(id));
+  let nextTasks = tasks.map((task) => ({ ...task }));
+
+  const levelAt = (worker, stationId) => {
+    const levelId = worker?.stationLevels?.[stationId] ?? null;
+    const level = levelId ? levelMap.get(levelId) : null;
+    return level && Number.isFinite(level.factor) && level.factor > 0 ? level : null;
+  };
+  const current = () => evaluateLabourModel({
+    stations, tasks: nextTasks, workers, levels, stationWorkers: standing, availableSecondsPerShift, taktTimeSeconds,
+  });
+
   const changes = [];
   const decisions = [];
 
   for (const station of stations) {
-    const view = before.stations.find((entry) => entry.stationId === station.id);
     const lostIds = (stationWorkers[station.id] ?? []).filter((id) => absent.has(id));
     if (!lostIds.length) continue;
+    const view = before.stations.find((entry) => entry.stationId === station.id);
     const lost = lostIds.map((id) => {
       const worker = workers.find((candidate) => candidate.id === id);
       const levelId = worker?.stationLevels?.[station.id] ?? null;
-      const level = levelId ? levelById(levels).get(levelId) : null;
+      const level = levelId ? levelMap.get(levelId) : null;
       return { id, name: worker?.name ?? '', levelId, levelName: level?.name ?? null, factor: level?.factor ?? null };
     });
-    const target = view?.headcount ?? station.operatorCount ?? 1;
+    const target = Number.isFinite(station.operatorCount) && station.operatorCount > 0 ? station.operatorCount : 1;
+    const fixedMode = station.labourMode !== 'variable';
     const filled = [];
+    const splits = [];
     const uncovered = [];
-    for (const lostWorker of lost) {
-      let replaced = false;
-      if (next[station.id].length < target || station.labourMode === 'variable') {
-        // Candidates: free, not absent, with a recorded level here. Same level first,
-        // then the closest recorded level to the one that left.
-        const candidates = workers
-          .filter((worker) => !absent.has(worker.id) && !busy.has(worker.id))
-          .map((worker) => {
-            const levelId = worker.stationLevels?.[station.id] ?? null;
-            const level = levelId ? levelById(levels).get(levelId) : null;
-            return { worker, levelId, level };
-          })
-          .filter((candidate) => candidate.level !== undefined && candidate.level !== null);
+    let coveredByExisting = false;
+
+    const holds = () => {
+      const people = standing[station.id].length;
+      if (people === 0) return false;
+      const viewNow = current().stations.find((entry) => entry.stationId === station.id);
+      if (taktTimeSeconds > 0) {
+        return viewNow?.effectiveCycle !== null && viewNow?.effectiveCycle !== undefined
+          && viewNow.effectiveCycle <= taktTimeSeconds + 1e-9;
+      }
+      return !fixedMode || people >= target;
+    };
+
+    // 1. Somebody already on the station covers it: the people left there still hold the takt.
+    if (holds()) {
+      coveredByExisting = true;
+    } else {
+      // 2 and 3. A qualified person from somewhere else, one for each vacancy.
+      for (let vacancy = 0; vacancy < lost.length && !holds(); vacancy += 1) {
+        const viewsNow = current();
+        const bottleneckId = viewsNow.bottleneckStationId;
+        const donorCost = (worker, standingAt) => {
+          if (!standingAt) return 0;
+          const donorView = viewsNow.stations.find((entry) => entry.stationId === standingAt);
+          if (!donorView || donorView.baseTime <= 0) return 0;
+          const factors = donorView.workers.map((person) => person.factor).filter((factor) => factor !== null && factor > 0);
+          const own = workerFactor(worker, standingAt, levels);
+          if (!factors.length || !own) return 0;
+          const rate = sum(factors.map((factor) => 1 / factor));
+          const without = rate - 1 / own;
+          if (without <= 0) return Number.POSITIVE_INFINITY;
+          return donorView.baseTime / without - donorView.baseTime / rate;
+        };
+        const candidates = [];
+        for (const worker of workers) {
+          if (absent.has(worker.id)) continue;
+          if (standing[station.id].includes(worker.id)) continue;
+          const level = levelAt(worker, station.id);
+          if (!level) continue;
+          const standingAt = Object.keys(standing).find((id) => standing[id].includes(worker.id)) ?? null;
+          // The station that sets the pace keeps its people: covering a gap must not create a worse one.
+          if (standingAt && standingAt === bottleneckId) continue;
+          // A station cannot give up its only person.
+          if (standingAt && standing[standingAt].length < 2) continue;
+          const own = departmentOf(worker.department);
+          const stationDepartment = departmentOf(station.department);
+          const sameDepartment = own && stationDepartment ? own === stationDepartment : null;
+          candidates.push({ worker, level, standingAt, sameDepartment, cost: donorCost(worker, standingAt) });
+        }
+        // Same department first, then the best recorded level at this station, then the move that
+        // costs the donor station least, then a stable id so the same roster always plans the same.
+        candidates.sort((a, b) => {
+          const rank = (candidate) => (candidate.sameDepartment === true ? 0 : (candidate.sameDepartment === null ? 1 : 2));
+          return rank(a) - rank(b)
+            || a.level.factor - b.level.factor
+            || a.cost - b.cost
+            || (a.standingAt ? 1 : 0) - (b.standingAt ? 1 : 0)
+            || a.worker.id.localeCompare(b.worker.id);
+        });
+        const chosen = candidates[0];
+        if (!chosen) break;
+        if (chosen.standingAt) standing[chosen.standingAt] = standing[chosen.standingAt].filter((id) => id !== chosen.worker.id);
+        standing[station.id] = [...standing[station.id], chosen.worker.id];
+        filled.push({
+          workerId: chosen.worker.id, name: chosen.worker.name,
+          levelId: chosen.level.id, levelName: chosen.level.name, factor: chosen.level.factor,
+          sameLevel: chosen.level.id === lost[0].levelId,
+          fromStationId: chosen.standingAt,
+          fromCode: chosen.standingAt ? (stationById.get(chosen.standingAt)?.code ?? null) : null,
+          sameDepartment: chosen.sameDepartment,
+        });
+      }
+
+      // A free person exists but nobody recorded their level here: that is the plant's decision.
+      if (!holds()) {
         const unknownCandidates = workers
-          .filter((worker) => !absent.has(worker.id) && !busy.has(worker.id))
+          .filter((worker) => !absent.has(worker.id))
+          .filter((worker) => !Object.values(standing).some((ids) => ids.includes(worker.id)))
           .filter((worker) => !(worker.stationLevels?.[station.id] ?? null))
           .map((worker) => ({ id: worker.id, name: worker.name }));
-        if (candidates.length) {
-          candidates.sort((a, b) => {
-            const sameLevel = (candidate) => (candidate.levelId === lostWorker.levelId ? 0 : 1);
-            if (sameLevel(a) !== sameLevel(b)) return sameLevel(a) - sameLevel(b);
-            return a.level.factor - b.level.factor;
-          });
-          const chosen = candidates[0];
-          next[station.id] = [...next[station.id], chosen.worker.id];
-          busy.add(chosen.worker.id);
-          filled.push({
-            workerId: chosen.worker.id, name: chosen.worker.name,
-            levelId: chosen.levelId, levelName: chosen.level.name, factor: chosen.level.factor,
-            sameLevel: chosen.levelId === lostWorker.levelId,
-          });
-          replaced = true;
-        } else if (unknownCandidates.length) {
+        if (unknownCandidates.length) {
           decisions.push({
             stationId: station.id, stationCode: station.code, stationName: station.name,
             candidates: unknownCandidates, reason: 'level_not_recorded',
           });
         }
       }
-      if (!replaced) {
-        // What would this stage need to still meet takt with one fewer person?
+
+      // 4. Nobody to move and nobody standing there: the steps move to the neighbours that can
+      //    take them. A station that still has a person keeps its work and simply runs slower.
+      if (!holds() && standing[station.id].length === 0) {
+        const steps = nextTasks.filter((task) => task.assignedStationId === station.id);
+        const placed = [];
+        for (const step of steps) {
+          const fromIndex = indexOf.get(station.id) ?? 0;
+          const order = stations
+            .map((candidate, index) => ({ candidate, index, distance: Math.abs(index - fromIndex) }))
+            .filter((entry) => entry.candidate.id !== station.id)
+            .sort((a, b) => a.distance - b.distance || a.index - b.index);
+          const targetStation = order.find((entry) => {
+            if (!stationAcceptsStep(entry.candidate, step)) return false;
+            const targetIndex = entry.index;
+            const predecessorsOk = (step.predecessors ?? []).every((id) => {
+              const other = nextTasks.find((task) => task.id === id);
+              const at = other?.assignedStationId ? indexOf.get(other.assignedStationId) : null;
+              return at === undefined || at === null || at <= targetIndex;
+            });
+            const successorsOk = nextTasks.every((task) => {
+              if (!(task.predecessors ?? []).includes(step.id) || !task.assignedStationId) return true;
+              const at = indexOf.get(task.assignedStationId);
+              return at === undefined || at >= targetIndex;
+            });
+            return predecessorsOk && successorsOk;
+          });
+          if (!targetStation) continue;
+          nextTasks = nextTasks.map((task) => (task.id === step.id ? { ...task, assignedStationId: targetStation.candidate.id } : task));
+          placed.push({ taskCode: step.code, taskName: step.name ?? '', fromCode: station.code, toCode: targetStation.candidate.code });
+        }
+        splits.push(...placed);
+      }
+
+      // 5. Whatever still cannot hold takt stays visible, with the slowest level that would work.
+      const workLeft = nextTasks.filter((task) => task.assignedStationId === station.id);
+      if (!holds() && (standing[station.id].length > 0 || workLeft.length > 0)) {
         let minLevel = null;
-        const remaining = next[station.id];
         const baseTime = view?.baseTime ?? 0;
         if (taktTimeSeconds > 0 && baseTime > 0) {
-          const others = remaining
+          const others = standing[station.id]
             .map((id) => {
               const worker = workers.find((candidate) => candidate.id === id);
               return workerFactor(worker, station.id, levels);
@@ -254,18 +392,26 @@ export function planAbsence({
               : { levelId: null, levelName: null, factor: null, note: 'no_level_is_fast_enough' };
           }
         }
-        uncovered.push({ ...lostWorker, minLevel });
+        for (const lostWorker of lost) {
+          uncovered.push({ ...lostWorker, minLevel, remainingTasks: workLeft.map((task) => task.code) });
+        }
       }
     }
+
     changes.push({
       stationId: station.id, stationCode: station.code, stationName: station.name,
-      lost, filled, uncovered,
-      shortStaffed: next[station.id].length < target,
+      lost, filled, splits, uncovered,
+      coveredByExisting,
+      shortStaffed: standing[station.id].length < target,
+      // Down means nobody stands there and work is still left on it: the line stops at that station.
+      down: standing[station.id].length === 0 && nextTasks.some((task) => task.assignedStationId === station.id),
       requiredHeadcount: view?.requiredHeadcount ?? null,
     });
   }
 
-  const after = evaluateLabourModel({ stations, tasks, workers, levels, stationWorkers: next, availableSecondsPerShift, taktTimeSeconds });
+  const after = evaluateLabourModel({
+    stations, tasks: nextTasks, workers, levels, stationWorkers: standing, availableSecondsPerShift, taktTimeSeconds,
+  });
   const uncoveredTotal = changes.reduce((total, change) => total + change.uncovered.length, 0);
   const delaySeconds = before.lineCycle !== null && after.lineCycle !== null ? after.lineCycle - before.lineCycle : null;
   const outputPerHourBefore = before.capacityPerHour;
@@ -281,7 +427,8 @@ export function planAbsence({
     absentWorkerIds: [...absent],
     before,
     after,
-    stationWorkers: next,
+    stationWorkers: standing,
+    tasks: nextTasks,
     changes,
     decisions,
     uncoveredCount: uncoveredTotal,
@@ -290,5 +437,7 @@ export function planAbsence({
     outputPerHourAfter,
     outputDeltaPerHour: outputPerHourBefore !== null && outputPerHourAfter !== null ? outputPerHourAfter - outputPerHourBefore : null,
     outputPerShiftAfter: after.capacityPerShift,
+    /** True when a station is left with nobody and nothing to cover it: the line does not run. */
+    lineDown: after.lineDown,
   };
 }

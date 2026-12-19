@@ -25,62 +25,88 @@ export function absenceSentence(
    * on one screen that disagree is the defect this parameter exists to prevent.
    */
   availability: number | null = null,
+  /** True when a station is left with nobody: the line does not run, so no output figure is quoted. */
+  lineDown: boolean = false,
 ): string {
   const promised = (value: number): number => (availability === null ? value : value * availability);
   const formatCount = (value: number): string => format(Math.floor(promised(value)), 0);
-  const filled = plan.changes.flatMap((change) => change.filled.map((fill) => ({ ...fill, stationCode: change.stationCode })));
-  const uncovered = plan.changes.flatMap((change) => change.uncovered.map((entry) => ({ ...entry, stationCode: change.stationCode })));
-  const shortStations = plan.changes.filter((change) => change.shortStaffed);
+  const moves = plan.changes.flatMap((change) => change.filled
+    .filter((fill) => fill.fromCode)
+    .map((fill) => ({ ...fill, stationCode: change.stationCode })));
+  const splits = plan.changes.flatMap((change) => change.splits);
+  const downStations = plan.changes.filter((change) => change.down);
+  const coveredAsIs = plan.changes.filter((change) => change.coveredByExisting && !change.down);
+  const units = plan.after.capacityPerShift === null ? null : formatCount(plan.after.capacityPerShift);
+  const planned = plan.before.capacityPerShift === null ? null : formatCount(plan.before.capacityPerShift);
+  const lostOutput = units !== null && planned !== null && units !== planned;
+
   if (plan.status === 'nobody_absent') {
-    return t('Everyone is on the line. It runs as planned: {units} units this shift.', {
-      units: plan.before.capacityPerShift === null ? '—' : formatCount(plan.before.capacityPerShift),
+    return t('Everyone is on the line. It runs as planned: {units} units this shift.', { units: planned ?? '—' });
+  }
+  if (lineDown || downStations.length) {
+    const station = downStations[0]?.stationCode ?? plan.after.stoppedStations?.[0]?.code ?? '—';
+    const lost = plan.before.capacityPerShift === null ? '—' : formatCount(plan.before.capacityPerShift);
+    return t('{station} is down: nobody can cover it, so the line does not run and {lost} units are lost today.', {
+      station, lost,
     });
   }
-  if (uncovered.length) {
-    const first = uncovered[0];
+  if (moves.length) {
+    const move = moves[0];
+    const station = plan.after.stations.find((entry) => entry.code === move.stationCode) ?? null;
+    const cycle = station?.effectiveCycle === null || station?.effectiveCycle === undefined
+      ? null : formatCount(station.effectiveCycle);
+    const head = t('Move {name} from {from} to {station} ({level}).', {
+      name: move.name, from: move.fromCode ?? '—', station: move.stationCode, level: move.levelName ?? '—',
+    });
+    const rest = cycle === null || units === null || planned === null
+      ? ''
+      : t('{station} now runs at {cycle}s and the line makes {units} units instead of {planned}.', {
+        station: move.stationCode, cycle, units, planned,
+      });
+    return [head, rest].filter(Boolean).join(' ');
+  }
+  if (splits.length) {
+    const targets = [...new Set(splits.map((split) => split.toCode))].join('، ');
+    const head = t('Nobody can be moved, so the steps of {station} go to {stations}.', {
+      station: splits[0].fromCode, stations: targets,
+    });
+    const rest = units === null || planned === null
+      ? ''
+      : t('The line makes {units} units instead of {planned}.', { units, planned });
+    return [head, rest].filter(Boolean).join(' ');
+  }
+  // A station that lost somebody but still runs: say which station sets the pace now, its cycle,
+  // the takt, and the output against the plan — the line's own arithmetic, not a claim about the station.
+  const shortChanges = plan.changes.filter((change) => change.lost.length > 0 && change.uncovered.length > 0);
+  if (shortChanges.length && lostOutput) {
+    const first = shortChanges[0];
     const peopleLeft = plan.after.stations.find((station) => station.code === first.stationCode)?.workers.length ?? 0;
-    // The engine says whether the people still standing there hold takt on their own
-    // ('covered_by_existing'). Saying a staffed station "has nobody" was the bug: it read
-    // as a loss of 293 units instead of 293, which is no loss at all.
-    const holds = first.minLevel?.note === 'covered_by_existing';
-    const units = plan.after.capacityPerShift === null ? '—' : formatCount(plan.after.capacityPerShift);
-    const planned = plan.before.capacityPerShift === null ? '—' : formatCount(plan.before.capacityPerShift);
     const prefix = peopleLeft === 0
       ? t('{station} has nobody.', { station: first.stationCode })
       : t('{station} is one short.', { station: first.stationCode });
-    if (peopleLeft === 0) {
-      const need = first.minLevel?.levelName
-        ? t('You need a {level} there.', { level: first.minLevel.levelName })
-        : t('No recorded level is fast enough for this stage.');
-      // An empty station stops the line whatever the other stations show, so no output figure is quoted here.
-      return `${prefix} ${need} ${t('The line cannot run as planned until somebody stands there.')}`;
-    }
-    // The line's own arithmetic, not a claim about the station: which station is the bottleneck
-    // after the absence, what its cycle is, and whether that cycle is inside the takt.
+    const need = first.uncovered[0]?.minLevel?.levelName
+      ? t('You need a {level} there.', { level: first.uncovered[0].minLevel.levelName })
+      : null;
     const bottleneck = plan.after.stations.find((station) => station.stationId === plan.after.bottleneckStationId) ?? null;
     const bottleneckCode = bottleneck?.code ?? first.stationCode;
     const cycle = bottleneck?.effectiveCycle ?? null;
     const takt = plan.after.taktTimeSeconds;
-    const need = holds
-      ? null
-      : first.minLevel?.levelName
-        ? t('You need a {level} there.', { level: first.minLevel.levelName })
-        : t('No recorded level is fast enough for this stage.');
     const taktSeconds = typeof takt === 'number' && Number.isFinite(takt) && takt > 0 ? takt : null;
-    if (units === '—' || planned === '—' || cycle === null || taktSeconds === null) {
+    if (cycle === null || taktSeconds === null || units === null || planned === null) {
       return [prefix, need, t('The output cannot be computed until the missing data is recorded.')].filter(Boolean).join(' ');
     }
     const cycleText = formatCount(cycle);
     const taktText = formatCount(taktSeconds);
-    const sameOutput = units === planned;
-    const body = sameOutput
-      ? (plan.after.meetsTakt
-        ? t('{bottleneck} is the bottleneck at {cycle}s, inside the takt of {takt}s, and the line still makes {units} units today.', { bottleneck: bottleneckCode, cycle: cycleText, takt: taktText, units })
-        : t('{bottleneck} is the bottleneck at {cycle}s against a takt of {takt}s, and the line still makes {units} units today.', { bottleneck: bottleneckCode, cycle: cycleText, takt: taktText, units }))
-      : (plan.after.meetsTakt
-        ? t('{bottleneck} is now the bottleneck at {cycle}s, inside the takt of {takt}s, so the line makes {units} units instead of {planned} today.', { bottleneck: bottleneckCode, cycle: cycleText, takt: taktText, units, planned })
-        : t('{bottleneck} is now the bottleneck at {cycle}s against a takt of {takt}s, so the line makes {units} units instead of {planned} today.', { bottleneck: bottleneckCode, cycle: cycleText, takt: taktText, units, planned }));
+    const body = plan.after.meetsTakt
+      ? t('{bottleneck} is now the bottleneck at {cycle}s, inside the takt of {takt}s, so the line makes {units} units instead of {planned} today.', { bottleneck: bottleneckCode, cycle: cycleText, takt: taktText, units, planned })
+      : t('{bottleneck} is now the bottleneck at {cycle}s against a takt of {takt}s, so the line makes {units} units instead of {planned} today.', { bottleneck: bottleneckCode, cycle: cycleText, takt: taktText, units, planned });
     return [prefix, need, body].filter(Boolean).join(' ');
+  }
+  if (coveredAsIs.length) {
+    const first = coveredAsIs[0];
+    const rest = units === null ? '' : t('The line makes {units} units today.', { units });
+    return [t('{station} is covered by the people already standing there.', { station: first.stationCode }), rest]
+      .filter(Boolean).join(' ');
   }
   if (plan.decisions.length) {
     const decision = plan.decisions[0];
@@ -88,14 +114,6 @@ export function absenceSentence(
       station: decision.stationCode,
       name: decision.candidates[0]?.name ?? '—',
     });
-  }
-  if (filled.length) {
-    const move = filled[0];
-    const parts = [t('Move {name} to {station}.', { name: move.name, station: move.stationCode })];
-    if (shortStations.length) {
-      parts.push(t('Leave {station} with {count} worker.', { station: shortStations[0].stationCode, count: shortStations[0].filled.length }));
-    }
-    return parts.join(' ');
   }
   return t('Everyone is on the line. It runs as planned.');
 }
@@ -109,7 +127,7 @@ export function AbsencePanel({ project, readOnly, onApply }: {
   const workers = project.workers ?? [];
   const [absent, setAbsent] = useState<string[]>([]);
   const result = useMemo(() => absencePlan(project, absent), [project, absent]);
-  const { plan, planUnitsPerShift, nowUnitsPerShift, lostUnits, recoveryMinutes } = result;
+  const { plan, lineDown, planUnitsPerShift, nowUnitsPerShift, lostUnits, recoveryMinutes } = result;
 
   if (!workers.length) {
     return <Banner tone="info">{t('Record the people on the line first, in the workers tab. Without names there is nothing to rebalance.')}</Banner>;
@@ -145,13 +163,13 @@ export function AbsencePanel({ project, readOnly, onApply }: {
       </section>
 
       <Banner tone={tone as 'ok' | 'warn' | 'danger'}>
-        <p className="text-base leading-relaxed">{absenceSentence(plan, t, formatNumber, lineAvailability(project).factor)}</p>
+        <p className="text-base leading-relaxed">{absenceSentence(plan, t, formatNumber, lineAvailability(project).factor, lineDown)}</p>
       </Banner>
 
       <section className="grid gap-3 sm:grid-cols-4">
         {[
           { label: t('Planned output per shift'), value: planUnitsPerShift === null ? '—' : Math.floor(planUnitsPerShift) },
-          { label: t('Output now per shift'), value: nowUnitsPerShift === null ? '—' : Math.floor(nowUnitsPerShift) },
+          { label: t('Output now per shift'), value: lineDown ? 0 : (nowUnitsPerShift === null ? '—' : Math.floor(nowUnitsPerShift)) },
           { label: t('Units lost'), value: lostUnits === null ? '—' : Math.floor(lostUnits) },
           { label: t('Minutes to recover the plan'), value: recoveryMinutes === null ? '—' : Math.ceil(recoveryMinutes) },
         ].map((card) => (
@@ -160,6 +178,51 @@ export function AbsencePanel({ project, readOnly, onApply }: {
             <div className="text-2xl font-bold tabular-nums">{card.value}</div>
           </div>
         ))}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-base font-semibold">{t('Cover plan')}</h2>
+        {plan.changes.length === 0 && <p className="text-sm text-slate-400">{t('Nothing moved')}</p>}
+        <div className="space-y-2">
+          {plan.changes.map((change) => {
+            const moves = change.filled.filter((fill) => fill.fromCode);
+            return (
+              <div key={`plan-${change.stationId}`} className="rounded-xl border border-slate-800 bg-slate-900/40 p-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">{change.stationCode} · {change.stationName}</span>
+                  <span className={change.down ? 'text-rose-300' : (change.coveredByExisting || change.filled.length || change.splits.length ? 'text-emerald-300' : 'text-amber-300')}>
+                    {change.down ? t('Down') : (change.coveredByExisting ? t('Covered by the people already there') : (change.filled.length || change.splits.length ? t('Covered') : t('Left short')))}
+                  </span>
+                </div>
+                {change.lost.length > 0 && (
+                  <div className="text-xs text-slate-400">
+                    {t('Out')}: {change.lost.map((entry) => `${entry.name}${entry.levelName ? ` (${entry.levelName})` : ''}`).join('، ')}
+                  </div>
+                )}
+                {moves.map((move) => (
+                  <div key={`move-${move.workerId}`} className="text-xs text-emerald-200">
+                    {t('Move {name} from {from} to {station} ({level}).', {
+                      name: move.name, from: move.fromCode ?? '—', station: change.stationCode, level: move.levelName ?? '—',
+                    })}
+                  </div>
+                ))}
+                {change.splits.map((split) => (
+                  <div key={`split-${split.taskCode}`} className="text-xs text-sky-200">
+                    {t('Step {task} moves from {from} to {to}.', { task: split.taskCode, from: split.fromCode, to: split.toCode })}
+                  </div>
+                ))}
+                {change.uncovered.map((entry) => (
+                  <div key={`down-${entry.id}`} className="text-xs text-rose-300">
+                    {t('No replacement for {name}.', { name: entry.name })}{' '}
+                    {entry.minLevel?.levelName
+                      ? t('The slowest level that still meets takt here is {level}.', { level: entry.minLevel.levelName })
+                      : t('No recorded level is fast enough for this stage at the current takt.')}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
       </section>
 
       <section className="space-y-2">

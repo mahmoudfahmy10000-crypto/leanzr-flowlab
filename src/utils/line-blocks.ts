@@ -1,3 +1,5 @@
+import type { Task, Worker, Workstation } from '../types/flowlab.ts';
+
 /**
  * Blocks and ordering rules for a recorded production line.
  *
@@ -210,4 +212,98 @@ export function buildLinePlan(stages: LineStage[], workers: string[] = DUMMY_WOR
 
   const usedWorkers = Array.from(new Set(blocks.map((block) => block.worker)));
   return { blocks, precedence, forbidden, workers: usedWorkers };
+}
+
+// ── The same idea read from the project itself ───────────────────────────────────────────────
+/**
+ * Blocks read from the project's own stations and tasks, so the screen shows the line the plant
+ * recorded rather than a file shipped with the build.
+ *
+ * A block is one station: the unit of work with its own people. The ordering rules come from the
+ * task precedence graph: whenever a step on one station must follow a step on another, that is a
+ * rule "block A before block B", and the reverse order is forbidden. Nothing is invented: a station
+ * with no steps keeps its place with zero steps, and a station nobody stands on says so.
+ */
+export interface StationBlock {
+  index: number;
+  id: string;
+  code: string;
+  name: string;
+  taskCount: number;
+  taskCodes: string[];
+  seconds: number;
+  workers: string[];
+}
+
+export interface StationRule {
+  block: number;
+  other: number;
+  blockCode: string;
+  otherCode: string;
+}
+
+export interface StationPlan {
+  blocks: StationBlock[];
+  precedence: StationRule[];
+  forbidden: StationRule[];
+  workers: string[];
+  totalSeconds: number;
+  totalTasks: number;
+}
+
+export function buildStationPlan(input: {
+  stations: Workstation[];
+  tasks: Task[];
+  workers: Worker[];
+  stationWorkers: Record<string, string[]>;
+}): StationPlan {
+  const { stations, tasks, workers, stationWorkers } = input;
+  const ordered = [...stations].sort((a, b) => {
+    const left = Number.isFinite(a.position) ? (a.position as number) : 0;
+    const right = Number.isFinite(b.position) ? (b.position as number) : 0;
+    return left - right;
+  });
+  const nameOf = new Map(workers.map((worker) => [worker.id, worker.name]));
+  const blocks: StationBlock[] = ordered.map((station, position) => {
+    const assigned = tasks.filter((task) => task.assignedStationId === station.id);
+    return {
+      index: position + 1,
+      id: station.id,
+      code: station.code,
+      name: station.name,
+      taskCount: assigned.length,
+      taskCodes: assigned.map((task) => task.code),
+      seconds: assigned.reduce((total, task) => total + (Number.isFinite(task.duration) ? task.duration : 0), 0),
+      workers: (stationWorkers[station.id] ?? []).map((id) => nameOf.get(id) ?? id),
+    };
+  });
+  const blockOf = new Map(blocks.map((block) => [block.id, block]));
+  const precedence: StationRule[] = [];
+  const forbidden: StationRule[] = [];
+  const seen = new Set<string>();
+  for (const task of tasks) {
+    const to = task.assignedStationId ? blockOf.get(task.assignedStationId) : null;
+    if (!to) continue;
+    for (const predecessorId of task.predecessors ?? []) {
+      const predecessor = tasks.find((candidate) => candidate.id === predecessorId);
+      const from = predecessor?.assignedStationId ? blockOf.get(predecessor.assignedStationId) : null;
+      if (!from || from.id === to.id) continue;
+      const key = `${from.index}->${to.index}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      precedence.push({ block: from.index, other: to.index, blockCode: from.code, otherCode: to.code });
+      forbidden.push({ block: to.index, other: from.index, blockCode: to.code, otherCode: from.code });
+    }
+  }
+  precedence.sort((a, b) => a.block - b.block || a.other - b.other);
+  forbidden.sort((a, b) => a.block - b.block || a.other - b.other);
+  const standing = blocks.flatMap((block) => block.workers);
+  return {
+    blocks,
+    precedence,
+    forbidden,
+    workers: [...new Set(standing)],
+    totalSeconds: blocks.reduce((total, block) => total + block.seconds, 0),
+    totalTasks: blocks.reduce((total, block) => total + block.taskCount, 0),
+  };
 }

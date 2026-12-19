@@ -29,6 +29,10 @@ export interface LabourEvaluation {
   meetsTakt: boolean;
   bottleneckStationId: string | null;
   bottleneckCode: string | null;
+  /** True when a station with work has nobody able to run it: the line does not run. */
+  lineDown?: boolean;
+  /** The stations that stop the line, in station order. */
+  stoppedStations?: { stationId: string; code: string; name: string }[];
   totalOperators: number;
   unknownStations: { stationId: string; code: string; name: string; workers: { id: string; name: string }[] }[];
   unmannedStations: { stationId: string; code: string; name: string }[];
@@ -38,8 +42,21 @@ export interface LabourEvaluation {
 export interface AbsenceChange {
   stationId: string; stationCode: string; stationName: string;
   lost: LabourPerson[];
-  filled: { workerId: string; name: string; levelId: string; levelName: string; factor: number; sameLevel: boolean }[];
+  filled: {
+    workerId: string; name: string; levelId: string; levelName: string; factor: number; sameLevel: boolean;
+    /** The station the person leaves. Null when they were standing nowhere. */
+    fromStationId?: string | null;
+    fromCode?: string | null;
+    /** Whether the person comes from the same department. Null when either side is not recorded. */
+    sameDepartment?: boolean | null;
+  }[];
   uncovered: (LabourPerson & { minLevel: { levelId: string | null; levelName: string | null; factor: number | null; note?: string } | null })[];
+  /** The steps of a station nobody could cover, moved to the neighbours that took them. */
+  splits: { taskCode: string; taskName: string; fromCode: string; toCode: string }[];
+  /** True when the people already on the station hold the takt without anybody moving. */
+  coveredByExisting: boolean;
+  /** True when the station is left with nobody and nothing covering it: the line stops there. */
+  down: boolean;
   shortStaffed: boolean;
   requiredHeadcount: number | null;
 }
@@ -63,6 +80,10 @@ export interface AbsencePlan {
   changes: AbsenceChange[];
   decisions: { stationId: string; stationCode: string; stationName: string; candidates: { id: string; name: string }[]; reason: string }[];
   uncoveredCount: number;
+  /** True when a station is left with nobody: the line does not run, whatever the other stations show. */
+  lineDown: boolean;
+  /** The steps after any split, so the plan can be applied without losing the moves. */
+  tasks: import('../types/flowlab.ts').Task[];
   delaySeconds: number | null;
   outputPerHourBefore: number | null;
   outputPerHourAfter: number | null;
@@ -157,13 +178,18 @@ export function absencePlan(project: FlowProject, absentWorkerIds: string[]) {
     availableSecondsPerShift,
     taktTimeSeconds: metrics.taktTimeSeconds > 0 ? metrics.taktTimeSeconds : null,
   });
+  const lineDown = plan.lineDown === true || plan.after.lineDown === true;
   const planUnitsPerShift = plan.before.capacityPerShift;
-  const nowUnitsPerShift = plan.after.capacityPerShift;
-  const lostUnits = planUnitsPerShift !== null && nowUnitsPerShift !== null
-    ? Math.max(0, planUnitsPerShift - nowUnitsPerShift)
+  // A line with a station nobody stands on makes nothing: zero is the answer, not a dash and never
+  // the rate of the stations that happen to be staffed.
+  const nowUnitsPerShift = lineDown ? 0 : plan.after.capacityPerShift;
+  const lostUnits = planUnitsPerShift !== null
+    ? Math.max(0, planUnitsPerShift - (nowUnitsPerShift ?? 0))
     : null;
-  const recoveryMinutes = lostUnits !== null && plan.after.lineCycle !== null
-    ? (lostUnits * plan.after.lineCycle) / 60
-    : null;
-  return { plan, planUnitsPerShift, nowUnitsPerShift, lostUnits, recoveryMinutes, metrics, availableSecondsPerShift };
+  const recoveryMinutes = lineDown
+    ? null
+    : (lostUnits !== null && plan.after.lineCycle !== null ? (lostUnits * plan.after.lineCycle) / 60 : null);
+  return {
+    plan, lineDown, planUnitsPerShift, nowUnitsPerShift, lostUnits, recoveryMinutes, metrics, availableSecondsPerShift,
+  };
 }

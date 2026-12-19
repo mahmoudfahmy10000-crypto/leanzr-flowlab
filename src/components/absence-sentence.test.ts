@@ -47,33 +47,55 @@ const project = (overrides: Partial<FlowProject> = {}): FlowProject => withDefau
   ...overrides,
 });
 
-test('one of two people off a staffed station is "one short", not "has nobody"', () => {
+test('one of two people off a station that still holds takt is covered by the person standing there', () => {
   const result = absencePlan(project(), ['w1']);
   const entry = result.plan.changes[0].uncovered[0];
-  assert.equal(entry.minLevel?.note, 'covered_by_existing', 'the person left on ST-01 still holds takt');
+  assert.equal(entry, undefined, 'the station is covered, so nothing is left uncovered');
+  assert.equal(result.plan.changes[0].coveredByExisting, true, 'the person left on ST-01 still holds takt');
   assert.equal(result.planUnitsPerShift, 288, 'planned output');
   assert.equal(result.nowUnitsPerShift, 288, 'and nothing was lost');
 
   const sentence = absenceSentence(result.plan, t);
   assert.doesNotMatch(sentence, /has nobody/, 'the station is still staffed');
   assert.doesNotMatch(sentence, /288 units instead of 288/, 'a comparison of equal numbers says nothing');
-  assert.match(sentence, /ST-01 is one short/);
-  assert.match(sentence, /still makes 288 units today/);
+  assert.match(sentence, /ST-01 is covered by the people already standing there/);
+  assert.match(sentence, /makes 288 units today/);
 });
 
 test('the same banner in Arabic names the station and claims no loss', () => {
   const sentence = absenceSentence(absencePlan(project(), ['w1']).plan, tAr);
   assert.match(sentence, /ST-01/);
-  assert.match(sentence, /ناقصة واحد/);
+  assert.match(sentence, /مغطاة باللي واقف عليها/);
   assert.doesNotMatch(sentence, /مفيهاش حد/, 'the station still has somebody on it');
   assert.doesNotMatch(sentence, /[a-z]{4,}/i, `no English left in the Arabic sentence: ${sentence}`);
 });
 
-test('a station that really is empty says so, without a fake output comparison', () => {
-  const sentence = absenceSentence(absencePlan(project(), ['w1', 'w2']).plan, t);
-  assert.match(sentence, /ST-01 has nobody/);
-  assert.match(sentence, /cannot run as planned until somebody stands there/);
-  assert.doesNotMatch(sentence, /instead of/);
+test('a station nobody is left on hands its steps to the neighbouring station', () => {
+  const result = absencePlan(project(), ['w1', 'w2']);
+  const sentence = absenceSentence(result.plan, t);
+  assert.equal(result.plan.changes[0].down, false, 'the neighbour took the work, so the station is not down');
+  assert.match(sentence, /the steps of ST-01 go to ST-02/);
+  assert.match(sentence, /The line makes \d+ units instead of 288/);
+});
+
+test('a station that cannot be covered at all is reported down with the units it costs', () => {
+  const blocked = project({
+    stations: [
+      { id: 'st-1', code: 'ST-01', name: 'قص', operatorCount: 2, capabilities: ['press'] },
+      { id: 'st-2', code: 'ST-02', name: 'لحام', operatorCount: 1, capabilities: ['welder'] },
+    ],
+    tasks: [
+      { id: 't-1', code: 'OP-010', name: 'قص', duration: 40, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'moderate', toolsAndFixtures: ['press'] },
+      { id: 't-2', code: 'OP-020', name: 'لحام', duration: 100, category: 'VA', predecessors: ['t-1'], assignedStationId: 'st-2', ergonomics: 'high', toolsAndFixtures: ['welder'] },
+    ],
+  });
+  const result = absencePlan(blocked, ['w1', 'w2']);
+  const sentence = absenceSentence(result.plan, t, undefined, null, result.lineDown);
+  assert.equal(result.lineDown, true);
+  assert.equal(result.nowUnitsPerShift, 0, 'a stopped line makes nothing');
+  assert.ok((result.lostUnits ?? 0) > 0, 'and the units it costs are a number');
+  assert.match(sentence, /ST-01 is down: nobody can cover it/);
+  assert.match(sentence, /288 units are lost today/);
 });
 
 test('a real loss still quotes both numbers', () => {

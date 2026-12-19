@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildLinePlan, MAX_STAGES_PER_BLOCK, phaseOf, subjectOf, type LineStage } from './line-blocks.ts';
+import { buildLinePlan, buildStationPlan, MAX_STAGES_PER_BLOCK, phaseOf, subjectOf, type LineStage } from './line-blocks.ts';
 
 const stages: LineStage[] = [
   { stage: 1, name: 'Outer Cabinet De-stacking', elements: ['أ', 'ب'] },
@@ -66,4 +66,49 @@ test('the phase of a stage is read from its name', () => {
   assert.equal(phaseOf('Packing Insert Drain Hose'), 'packing');
   assert.equal(phaseOf('Drum Insertion into Cabinet'), 'assembly');
   assert.equal(subjectOf('Nothing matches here'), 'عام');
+});
+
+// ── Blocks read from the project itself ──────────────────────────────────────────────────────
+const projectStations = [
+  { id: 'st-1', code: 'ST-01', name: 'قص الصاج', operatorCount: 1 },
+  { id: 'st-2', code: 'ST-02', name: 'لحام الجسم', operatorCount: 1 },
+  { id: 'st-3', code: 'ST-03', name: 'التغليف', operatorCount: 1 },
+];
+const projectTasks = [
+  { id: 't-1', code: 'OP-010', name: 'قص', duration: 40, category: 'VA' as const, predecessors: [], assignedStationId: 'st-1', ergonomics: 'moderate' as const },
+  { id: 't-2', code: 'OP-020', name: 'لحام', duration: 50, category: 'VA' as const, predecessors: ['t-1'], assignedStationId: 'st-2', ergonomics: 'high' as const },
+  { id: 't-3', code: 'OP-030', name: 'تغليف', duration: 30, category: 'VA' as const, predecessors: ['t-2'], assignedStationId: 'st-3', ergonomics: 'low' as const },
+];
+const projectWorkers = [
+  { id: 'w1', name: 'أحمد شعبان', stationLevels: { 'st-1': 'expert' } },
+  { id: 'w2', name: 'سيد رجب', stationLevels: { 'st-2': 'expert' } },
+];
+const projectPlaces = { 'st-1': ['w1'], 'st-2': ['w2'], 'st-3': [] };
+
+test('blocks read the project: one per station, with the people actually standing there', () => {
+  const plan = buildStationPlan({
+    stations: projectStations, tasks: projectTasks, workers: projectWorkers, stationWorkers: projectPlaces,
+  });
+  assert.deepEqual(plan.blocks.map((block) => block.code), ['ST-01', 'ST-02', 'ST-03']);
+  assert.deepEqual(plan.blocks.map((block) => block.workers), [['أحمد شعبان'], ['سيد رجب'], []]);
+  assert.equal(plan.totalTasks, 3, 'every step is counted once');
+  assert.equal(plan.totalSeconds, 120);
+  assert.deepEqual(plan.workers, ['أحمد شعبان', 'سيد رجب'], 'no invented names: only the recorded crew');
+  assert.equal(plan.blocks[2].taskCount, 1, 'a station keeps its own steps');
+});
+
+test('a step that must follow a step on another station becomes a rule, and the reverse is forbidden', () => {
+  const plan = buildStationPlan({
+    stations: projectStations, tasks: projectTasks, workers: projectWorkers, stationWorkers: projectPlaces,
+  });
+  assert.deepEqual(plan.precedence.map((rule) => `${rule.blockCode}->${rule.otherCode}`), ['ST-01->ST-02', 'ST-02->ST-03']);
+  assert.deepEqual(plan.forbidden.map((rule) => `${rule.blockCode}->${rule.otherCode}`), ['ST-02->ST-01', 'ST-03->ST-02']);
+});
+
+test('a project with no steps produces no blocks to show, rather than an empty table with numbers', () => {
+  const plan = buildStationPlan({
+    stations: projectStations, tasks: [], workers: projectWorkers, stationWorkers: projectPlaces,
+  });
+  assert.equal(plan.totalTasks, 0);
+  assert.equal(plan.blocks.length, 3, 'the stations are still the line');
 });

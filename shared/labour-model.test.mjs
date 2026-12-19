@@ -46,10 +46,17 @@ test('labour: an unrecorded level is unknown, not defaulted to 1', () => {
   assert.equal(workerFactor(partial[0], 's1', levels), null);
 });
 
-test('labour: an unmanned stage is reported, and the line cycle is unavailable', () => {
-  const result = evaluateLabourModel({ stations, tasks, workers, levels, stationWorkers: { s1: ['w1'], s3: ['w4'] }, taktTimeSeconds: 60 });
+test('labour: an unmanned stage stops the line, so the cycle and the capacity are unavailable', () => {
+  const result = evaluateLabourModel({ stations, tasks, workers, levels, stationWorkers: { s1: ['w1'], s3: ['w4'] }, taktTimeSeconds: 60, availableSecondsPerShift: 27600 });
   assert.ok(result.unmannedStations.some((station) => station.stationId === 's2'));
   assert.equal(result.flags.includes('unmanned_stations'), true);
+  // The station that emptied still has work, so units cannot flow past it: the line stops rather
+  // than running at the rate of whatever stations happen to be staffed.
+  assert.equal(result.lineDown, true);
+  assert.equal(result.flags.includes('line_down'), true);
+  assert.equal(result.lineCycle, null);
+  assert.equal(result.capacityPerHour, null);
+  assert.equal(result.capacityPerShift, null);
 });
 
 test('labour: capacity follows the slowest stage and is stated per hour and per shift', () => {
@@ -113,4 +120,105 @@ test('absence: nobody absent changes nothing and says so', () => {
 test('labour: base time only counts the tasks assigned to the stage', () => {
   assert.equal(stationBaseTime('s2', tasks), 100);
   assert.equal(stationBaseTime('missing', tasks), 0);
+});
+
+// ── Covering a gap in the order the factory uses ─────────────────────────────────────────────
+const line = [
+  { id: 'a1', code: 'ST-01', name: 'Cut', operatorCount: 2, labourMode: 'fixed' },
+  { id: 'a2', code: 'ST-02', name: 'Weld', operatorCount: 1, labourMode: 'fixed' },
+  { id: 'a3', code: 'ST-03', name: 'Paint', operatorCount: 1, labourMode: 'fixed' },
+  { id: 'a4', code: 'ST-04', name: 'Pack', operatorCount: 1, labourMode: 'fixed' },
+];
+const lineTasks = [
+  { id: 'k1', code: 'OP-010', name: 'cut', duration: 40, predecessors: [], assignedStationId: 'a1' },
+  { id: 'k2', code: 'OP-020', name: 'weld', duration: 50, predecessors: ['k1'], assignedStationId: 'a2' },
+  { id: 'k3', code: 'OP-030', name: 'paint', duration: 40, predecessors: ['k2'], assignedStationId: 'a3' },
+  { id: 'k4', code: 'OP-040', name: 'pack', duration: 30, predecessors: ['k3'], assignedStationId: 'a4' },
+];
+const crew = [
+  { id: 'w1', name: 'Ali', stationLevels: { a1: 'expert', a2: 'intermediate' } },
+  { id: 'w2', name: 'Hassan', stationLevels: { a2: 'expert' } },
+  { id: 'w3', name: 'Mona', stationLevels: { a3: 'expert' } },
+  { id: 'w4', name: 'Sara', stationLevels: { a4: 'expert' } },
+  { id: 'w5', name: 'Omar', stationLevels: { a1: 'intermediate', a2: 'intermediate' } },
+];
+const crewPlaces = { a1: ['w1', 'w5'], a2: ['w2'], a3: ['w3'], a4: ['w4'] };
+
+test('absence: the gap is covered from another station before any split, and the donor keeps one person', () => {
+  const plan = planAbsence({
+    stations: line, tasks: lineTasks, workers: crew, levels, stationWorkers: crewPlaces,
+    absentWorkerIds: ['w2'], taktTimeSeconds: 60, availableSecondsPerShift: 27600,
+  });
+  const weld = plan.changes.find((change) => change.stationId === 'a2');
+  assert.equal(weld.filled.length, 1, 'the empty station is covered by a person, not by a split');
+  assert.equal(weld.filled[0].workerId, 'w5');
+  assert.equal(weld.filled[0].fromCode, 'ST-01');
+  assert.equal(plan.stationWorkers.a1.length, 1, 'the donor station keeps the person it cannot lose');
+  assert.equal(plan.stationWorkers.a2.length, 1);
+  assert.equal(plan.lineDown, false);
+});
+
+test('absence: the bottleneck station never gives a person up to cover another one', () => {
+  // ST-01 sets the pace here, and both of its people are qualified on the empty station.
+  const heavy = [
+    { id: 'a1', code: 'ST-01', name: 'Cut', operatorCount: 2, labourMode: 'fixed' },
+    { id: 'a2', code: 'ST-02', name: 'Weld', operatorCount: 1, labourMode: 'fixed' },
+  ];
+  const heavyTasks = [
+    { id: 'h1', code: 'OP-010', name: 'cut', duration: 200, predecessors: [], assignedStationId: 'a1' },
+    { id: 'h2', code: 'OP-020', name: 'weld', duration: 30, predecessors: ['h1'], assignedStationId: 'a2' },
+  ];
+  const plan = planAbsence({
+    stations: heavy, tasks: heavyTasks, workers: crew, levels,
+    stationWorkers: { a1: ['w1', 'w5'], a2: ['w2'] }, absentWorkerIds: ['w2'], taktTimeSeconds: 60,
+  });
+  const weld = plan.changes.find((change) => change.stationId === 'a2');
+  assert.equal(weld.filled.length, 0, 'nobody is pulled out of the station that sets the pace');
+  assert.ok(plan.stationWorkers.a1.length === 2);
+});
+
+test('absence: with nobody to move, the station steps move to the neighbouring station', () => {
+  const pair = [
+    { id: 'a1', code: 'ST-01', name: 'Cut', operatorCount: 1, labourMode: 'fixed' },
+    { id: 'a2', code: 'ST-02', name: 'Weld', operatorCount: 1, labourMode: 'fixed' },
+  ];
+  const pairTasks = [
+    { id: 'p1', code: 'OP-010', name: 'cut', duration: 30, predecessors: [], assignedStationId: 'a1' },
+    { id: 'p2', code: 'OP-020', name: 'weld', duration: 30, predecessors: ['p1'], assignedStationId: 'a2' },
+  ];
+  const plan = planAbsence({
+    stations: pair, tasks: pairTasks,
+    workers: [{ id: 'w1', name: 'Ali', stationLevels: { a1: 'expert' } }, { id: 'w2', name: 'Hassan', stationLevels: { a2: 'expert' } }],
+    levels, stationWorkers: { a1: ['w1'], a2: ['w2'] }, absentWorkerIds: ['w2'],
+    taktTimeSeconds: 60, availableSecondsPerShift: 27600,
+  });
+  const weld = plan.changes.find((change) => change.stationId === 'a2');
+  assert.equal(weld.splits.length, 1);
+  assert.equal(weld.splits[0].toCode, 'ST-01');
+  assert.equal(plan.tasks.find((task) => task.id === 'p2').assignedStationId, 'a1');
+  assert.equal(plan.lineDown, false, 'a station covered by its neighbour is not a stopped line');
+  assert.ok(plan.after.capacityPerShift !== null);
+});
+
+test('absence: when nothing can take the steps the station is down, and the plan says so', () => {
+  const pair = [
+    { id: 'a1', code: 'ST-01', name: 'Cut', operatorCount: 1, labourMode: 'fixed', capabilities: ['press'] },
+    { id: 'a2', code: 'ST-02', name: 'Weld', operatorCount: 1, labourMode: 'fixed', capabilities: ['welder'] },
+  ];
+  const pairTasks = [
+    { id: 'p1', code: 'OP-010', name: 'cut', duration: 30, predecessors: [], assignedStationId: 'a1', toolsAndFixtures: ['press'] },
+    { id: 'p2', code: 'OP-020', name: 'weld', duration: 30, predecessors: ['p1'], assignedStationId: 'a2', toolsAndFixtures: ['welder'] },
+  ];
+  const plan = planAbsence({
+    stations: pair, tasks: pairTasks,
+    workers: [{ id: 'w1', name: 'Ali', stationLevels: { a1: 'expert' } }, { id: 'w2', name: 'Hassan', stationLevels: { a2: 'expert' } }],
+    levels, stationWorkers: { a1: ['w1'], a2: ['w2'] }, absentWorkerIds: ['w2'],
+    taktTimeSeconds: 60, availableSecondsPerShift: 27600,
+  });
+  const weld = plan.changes.find((change) => change.stationId === 'a2');
+  assert.equal(weld.splits.length, 0);
+  assert.equal(weld.uncovered.length, 1);
+  assert.equal(plan.lineDown, true);
+  assert.equal(plan.after.capacityPerShift, null);
+  assert.equal(plan.status, 'uncovered_stations');
 });

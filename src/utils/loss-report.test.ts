@@ -68,19 +68,40 @@ test('the station that cost the most is named, by pieces', () => {
 });
 
 test('a day is recorded with the engine the morning screen uses', () => {
-  const base = withDefaults(sampleProjects[0]);
-  const withPeople: FlowProject = {
-    ...base,
-    costing: { ...base.costing, labourRatePerHour: 60, materialPerUnit: 40, pricePerUnit: 100 },
+  // A two-station line with a recorded crew on both stations. Every station that carries work has
+  // somebody standing on it: a station left empty stops the line, so a day cannot be recorded from
+  // a roster that staffs only half the line.
+  const seed: FlowProject = withDefaults({
+    id: 'p-day', name: 'خط', partNumber: 'P-1', plantLocation: 'المصنع',
+    lastModified: '2026-12-09T00:00:00.000Z',
+    operatingParams: {
+      demandUnitsPerPeriod: 480, demandPeriodDays: 1, shiftsPerDay: 1, hoursPerShift: 8,
+      plannedDowntimeMinutesPerShift: 0, oeeTargetPercent: 100, targetBufferPercent: 0,
+    },
+    stations: [
+      { id: 'st-1', code: 'ST-01', name: 'قص', operatorCount: 2 },
+      { id: 'st-2', code: 'ST-02', name: 'لحام', operatorCount: 1 },
+    ],
+    tasks: [
+      { id: 't-1', code: 'OP-010', name: 'قص', duration: 40, category: 'VA', predecessors: [], assignedStationId: 'st-1', ergonomics: 'moderate' },
+      { id: 't-2', code: 'OP-020', name: 'لحام', duration: 50, category: 'VA', predecessors: ['t-1'], assignedStationId: 'st-2', ergonomics: 'high' },
+    ],
+    models: [],
+    scenarios: [],
     skillLevels: [
       { id: 'beginner', name: 'مبتدئ', factor: 1.3 },
       { id: 'intermediate', name: 'متوسط', factor: 1 },
     ],
     workers: [
-      { id: 'w1', name: 'أحمد', stationLevels: { 'st-1': 'intermediate', 'st-2': 'intermediate' } },
+      { id: 'w1', name: 'أحمد', stationLevels: { 'st-1': 'intermediate' } },
       { id: 'w2', name: 'سيد', stationLevels: { 'st-1': 'intermediate' } },
+      { id: 'w3', name: 'منى', stationLevels: { 'st-2': 'intermediate' } },
     ],
-    stationWorkers: { 'st-1': ['w1', 'w2'], 'st-2': ['w1'] },
+    stationWorkers: { 'st-1': ['w1', 'w2'], 'st-2': ['w3'] },
+  });
+  const withPeople: FlowProject = {
+    ...seed,
+    costing: { ...(seed.costing as CostingSettings), labourRatePerHour: 60, materialPerUnit: 40, pricePerUnit: 100 },
   };
   const today = new Date(2026, 11, 9);
   const full = snapshotDay(withPeople, [], today);
