@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildLinePlan, buildStationPlan, MAX_STAGES_PER_BLOCK, phaseOf, subjectOf, type LineStage } from './line-blocks.ts';
+import type { Worker } from '../types/flowlab.ts';
 
 const stages: LineStage[] = [
   { stage: 1, name: 'Outer Cabinet De-stacking', elements: ['أ', 'ب'] },
@@ -79,7 +80,7 @@ const projectTasks = [
   { id: 't-2', code: 'OP-020', name: 'لحام', duration: 50, category: 'VA' as const, predecessors: ['t-1'], assignedStationId: 'st-2', ergonomics: 'high' as const },
   { id: 't-3', code: 'OP-030', name: 'تغليف', duration: 30, category: 'VA' as const, predecessors: ['t-2'], assignedStationId: 'st-3', ergonomics: 'low' as const },
 ];
-const projectWorkers = [
+const projectWorkers: Worker[] = [
   { id: 'w1', name: 'أحمد شعبان', stationLevels: { 'st-1': 'expert' } },
   { id: 'w2', name: 'سيد رجب', stationLevels: { 'st-2': 'expert' } },
 ];
